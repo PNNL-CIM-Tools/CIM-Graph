@@ -9,7 +9,7 @@ from cimprofiles.jsonld.build import build_context
 
 from cimgraph.core import get_allow_remote_context
 from cimgraph.core.conventions import (convention_vocabularies, profile_documents,
-                                     vocabularies_units)
+                                       vocabularies_units)
 from cimgraph.utils.model_header import model_header
 
 # The type of a dataset whose @graph is a named graph, as Nordic44 and KGraphPy write it

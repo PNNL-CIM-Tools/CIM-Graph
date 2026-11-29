@@ -8,10 +8,10 @@ from cimprofiles.jsonld import load_document
 from cimprofiles.jsonld.build import build_context, profile_classes
 
 from cimgraph.core import get_allow_remote_context, get_cim_profile
+from cimgraph.core.conventions import profile_documents
 from cimgraph.core.serialization import (RDF_XML_CLOSE, object_to_xml, profile_namespaces,
                                          profile_objects, rdf_id_text, rdf_xml_identifiers,
                                          rdf_xml_open)
-from cimgraph.core.conventions import profile_documents
 from cimgraph.utils.dataset_header import RDFG_GRAPH, check_header_prefixes, dataset_header
 from cimgraph.utils.model_header import model_header
 
