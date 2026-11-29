@@ -7,6 +7,7 @@ module only renders those properties in each output format.
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from typing import Iterable
 from xml.sax.saxutils import escape
@@ -215,6 +216,18 @@ def rdf_xml_identifiers() -> tuple[str, str]:
     if get_iec61970_552() == '552-NEW':
         return 'rdf:about="urn:uuid:', 'urn:uuid:'
     return 'rdf:ID="', '#'
+
+
+# The prefix of an element name. Text and attribute values are escaped, so '<' starts only tags.
+_ELEMENT_PREFIX = re.compile(r'<([A-Za-z_][\w.-]*):')
+
+
+def used_namespaces(namespaces: dict, xml: str) -> dict:
+    """The namespaces of the prefixes RDF/XML `xml`'s element names use, and rdf (rdf:RDF,
+    rdf:about), in the order of `namespaces`: what a file of it declares. A validator may
+    reject a declared but unused namespace (ENTSO-E headers: eumd)."""
+    used = set(_ELEMENT_PREFIX.findall(xml)) | {'rdf'}
+    return {prefix: uri for prefix, uri in namespaces.items() if prefix in used}
 
 
 def rdf_xml_open(namespaces: dict) -> str:

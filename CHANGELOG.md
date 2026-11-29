@@ -87,6 +87,11 @@ metadata classes under `md:Model` (`md:FullModel` is the parent of `gad:GridAsse
   convention, numbers are read in base SI, as before. A convention the profile does not publish
   raises `ValueError`. `cimgraph.core.conventions` holds the convention lookup the readers and
   writers share.
+- `write_xml` and `write_graph_xml` declare only the namespaces a file uses: `rdf` and the
+  prefix of each element written, header included. A cim18v17 file no longer declares `eumd`,
+  `eu` or `prov` when it writes none of their terms; the ENTSO-E header validator rejects a
+  declared `eumd`. The triples written are unchanged. `serialization.used_namespaces(namespaces,
+  xml)` gives the declarations for RDF/XML text.
 
 ### Per-profile exports: one file per part (#239)
 
@@ -102,7 +107,8 @@ metadata classes under `md:Model` (`md:FullModel` is the parent of `gad:GridAsse
   are written for every written object, even by parts whose `IdentifiedObject` declares none.
 - An object is written when the part lists its class (`__all__`), or when it has a value for
   one of the part's attributes (an `ACLineSegment` with a `Location`, in the location file).
-- Each file conforms to its part alone: its namespaces are the part's, and JSON-LD writes the
+- Each file conforms to its part alone: its namespaces are the part's (XML declares those it
+  uses), and JSON-LD writes the
   part's `@context` and `si` units vocabulary in `dct:conformsTo`, as does the XML
   `dcat:Dataset` header (`header=`). JSON-LD part files need a cim-profiles release whose
   `profile_jsonld` resolves part packages; with a11 they raise `KeyError`.
