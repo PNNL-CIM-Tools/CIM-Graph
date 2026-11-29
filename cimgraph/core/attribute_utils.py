@@ -214,8 +214,11 @@ def diff_attributes(a:object, b:object) -> dict[str, tuple[Any, Any]]:
             differences[attribute] = (a_value, b_value)
     return differences
 
-def iter_properties(obj:object) -> Iterator[Property]:
-    """Yield every serializable Property of a CIM object."""
+def iter_properties(obj:object, attributes:tuple[str, ...] | None = None) -> Iterator[Property]:
+    """Yield every serializable Property of a CIM object, or those of the given attributes
+    (a part profile's; see serialization.profile_objects)."""
     cim_class = obj.__class__
-    for attribute in get_serialized_attributes(cim_class):
+    if attributes is None:
+        attributes = get_serialized_attributes(cim_class)
+    for attribute in attributes:
         yield from field_properties(cim_class, attribute, getattr(obj, attribute))

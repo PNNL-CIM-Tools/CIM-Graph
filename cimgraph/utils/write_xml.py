@@ -5,11 +5,12 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from cimprofiles.jsonld import load_document
-from cimprofiles.jsonld.build import build_context
+from cimprofiles.jsonld.build import build_context, profile_classes
 
 from cimgraph.core import get_allow_remote_context, get_cim_profile
 from cimgraph.core.serialization import (RDF_XML_CLOSE, object_to_xml, profile_namespaces,
-                                         rdf_id_text, rdf_xml_identifiers, rdf_xml_open)
+                                         profile_objects, rdf_id_text, rdf_xml_identifiers,
+                                         rdf_xml_open)
 from cimgraph.core.conventions import profile_documents
 from cimgraph.utils.dataset_header import RDFG_GRAPH, check_header_prefixes, dataset_header
 from cimgraph.utils.model_header import model_header
@@ -149,6 +150,11 @@ def write_graph_xml(graph: dict, filename: str, write_identifier: bool | None = 
     output is stable between runs. The header declares the profile's namespaces
     (profile_namespaces).
 
+    With a part of the graph's merged profile as `profile` (cim18v17.connectivity_unbalanced),
+    only the triples of that part are written (see profile_objects), and the dcat:Dataset header (`header`) conforms
+    to that part's units vocabulary alone. One file per part writes the graph as a set of part
+    files, which XMLFile reads back together.
+
     Args:
         graph: The graph of CIM objects to write.
         filename: Output file path.
@@ -165,10 +171,13 @@ def write_graph_xml(graph: dict, filename: str, write_identifier: bool | None = 
             With dct:identifier, @id and dct:issued set, the output depends only on the graph,
             the header and the model scope (dct:title, md:Model.modelingAuthoritySet, unless set).
         contexts: Further JSON-LD contexts defining the header's other prefixes.
-        profile: The CIM profile module of the graph's classes (default: the active
-            profile), whose context types the header.
+        profile: The CIM profile to write the graph in: the profile module of the graph's
+            classes, or a part of it, which writes only that part's triples. Its context types
+            the header. Default: every class and field of the graph, and the active profile's
+            context.
     """
-    all_namespaces = profile_namespaces(graph)
+    written = profile_objects(graph, profile)
+    all_namespaces = profile_namespaces(graph if profile is None else profile_classes(profile))
     if header is not None:
         if not write_model_header:
             raise ValueError('header is the dcat:Dataset model header; it needs write_model_header=True')
@@ -182,16 +191,17 @@ def write_graph_xml(graph: dict, filename: str, write_identifier: bool | None = 
     with open(filename, 'w', encoding='utf-8') as f:
         f.write(rdf_xml_open(all_namespaces))
         f.write(header_xml)
-        for cim_class in sorted(graph, key=lambda cls: cls.__name__):
-            for obj in sorted(graph[cim_class].values(), key=lambda obj: obj.uri()):
-                f.write(object_to_xml(obj, all_namespaces, write_identifier))
-            _log.info(f'wrote {len(graph[cim_class])} {cim_class.__name__} objects')
+        for cim_class, attributes, objects in written:
+            for obj in objects:
+                f.write(object_to_xml(obj, all_namespaces, write_identifier, attributes))
+            _log.info(f'wrote {len(objects)} {cim_class.__name__} objects')
         f.write(RDF_XML_CLOSE)
 
 
 def write_xml(network: GraphModel, filename: str, write_identifier: bool | None = None,
               write_model_header: bool = True, header: dict | None = None,
-              contexts: list[str | dict] | None = None) -> None:
-    """Write the network graph to an RDF/XML file. See write_graph_xml for arguments."""
+              contexts: list[str | dict] | None = None, profile=None) -> None:
+    """Write the network graph to an RDF/XML file. See write_graph_xml for arguments;
+    profile defaults to the network's profile."""
     write_graph_xml(network.graph, filename, write_identifier, write_model_header, header, contexts,
-                    network.cim)
+                    profile or network.cim)
