@@ -35,6 +35,13 @@ metadata classes under `md:Model` (`md:FullModel` is the parent of `gad:GridAsse
   writes kW/kVAr/kVA, line constants per km (ohm/km, uS/km) and wire sizes in mm. The default is
   the profile's default convention (base SI; MW/kV/km for `cgmes_3_0_0`). A number kept in its
   own unit is written exactly, as in CIM XML; a converted one to 15 significant digits.
+- **Breaking:** the identifier property follows the profile, in RDF/XML and JSON-LD alike
+  (JSON-LD wrote none before). `write_identifier=None`, the new default of `write_xml`,
+  `write_graph_xml`, `write_json_ld`, `object_to_xml` and `object_to_json_ld`, writes it where
+  the profile declares `identifier` in a namespace: `cim:Identity.identifier` for CIM18
+  (its generated `class Identity(Identity)`), `dct:identifier` on `md:Model` and its
+  children. CIM16, CIM17 and CGMES profiles declare none, so their files no longer carry
+  `cim:Identity.identifier`; `write_identifier=True` writes it as before, and `False` never.
 - `JSONLDFile` reads these files and Nordic44-style ones (the header a node in `@graph`): a URL
   `@context`, `"urn:uuid:..."` string references (`{"@id": ...}` objects still read), and
   numbers in the units of the vocabularies the header's distribution names, or, for CGMES files,
@@ -74,6 +81,12 @@ metadata classes under `md:Model` (`md:FullModel` is the parent of `gad:GridAsse
   does) and sets the model authority from it, keeping the model name, as JSONLDFile does. A `dcat:Dataset` element with
   another `rdf:type` (`gad:GridAssembly`) is still the header. DCAT and Dublin Core elements in a part file are
   skipped as header, not read as CIM objects.
+- `XMLFile(filename, convention='cgmes')` reads numbers in a units convention the profile
+  publishes, as `JSONLDFile` does from its header: in CGMES instance data,
+  `BaseVoltage.nominalVoltage` 132 is 132 kV and `Conductor.length` is in km. Without a
+  convention, numbers are read in base SI, as before. A convention the profile does not publish
+  raises `ValueError`. `cimgraph.core.conventions` holds the convention lookup the readers and
+  writers share.
 
 ### Package metadata: frame and boundary datasets
 
@@ -104,7 +117,7 @@ metadata classes under `md:Model` (`md:FullModel` is the parent of `gad:GridAsse
   `https://cim4.eu/ns/Metadata-European#`; `BARE_TERM_PREFIXES` in `cimgraph.core.attribute_utils`,
   which replaces `W3C_PREFIXES`) is written by its bare name, with the `dct:`, `dcat:`,
   `adms:`, `prov:` and `eumd:` prefixes, in RDF/XML, JSON-LD and SPARQL: `dct:issued`,
-  `dcat:version`, `adms:versionNotes`, `eumd:processType` on the cim18v17 `md:Model` children
+  `dcat:version`, `adms:versionNotes` on the cim18v17 `md:Model` children
   (`FrameModel`, `GridAssembly`, ...), and `dcat:startDate`/`dcat:endDate` on `dct:PeriodOfTime`.
   IEC 61970-552's `md:` terms (`md:Model.modelingAuthoritySet`), CIM and extension properties
   stay `Class.property`. Before, these came out as `dcterms:GridDataset.issued` or
@@ -112,10 +125,13 @@ metadata classes under `md:Model` (`md:FullModel` is the parent of `gad:GridAsse
   `JSONLDFile` read the bare names back to the field, on any subclass that has it, and
   `RDFlibConnection` takes a predicate's local name after a `/` as well as a `#`.
   `is_w3c_term` is now `is_bare_term`.
+- A bare term whose field is a literal but which cimprofiles' `HEADER_TERMS` types as `@id`
+  (`prov:atLocation`, an anyURI) is written as a link (`rdf:resource`, a SPARQL IRI), as the
+  JSON-LD contexts state it; one typed as a date gets its `rdf:datatype`, as `dct:issued` does.
 - The RDF/XML writer writes the identifier of an object whose profile puts it in Dublin Core
   (`md:Model` and its children) as `dct:identifier`, not `cim:Identity.identifier`.
-- A reference to a resource outside the model, an absolute IRI that is not a UUID (a licence,
-  `eumd:processType`'s process, a `dct:conformsTo` profile), is kept as its IRI text when read by
+- A reference to a resource outside the model, an absolute IRI that is not a UUID (a
+  `dct:license`, a `dct:conformsTo` profile), is kept as its IRI text when read by
   `XMLFile` or `JSONLDFile`, and written back as it is. The RDF/XML and SPARQL writers used to
   prefix such a string with `urn:uuid:` or `#`. Other unresolved references are dropped with a
   log message, as before.

@@ -10,8 +10,8 @@ from cimprofiles.jsonld.build import build_context
 from cimgraph.core import get_allow_remote_context, get_cim_profile
 from cimgraph.core.serialization import (RDF_XML_CLOSE, object_to_xml, profile_namespaces,
                                          rdf_id_text, rdf_xml_identifiers, rdf_xml_open)
-from cimgraph.utils.dataset_header import (RDFG_GRAPH, check_header_prefixes, dataset_header,
-                                           profile_documents)
+from cimgraph.core.conventions import profile_documents
+from cimgraph.utils.dataset_header import RDFG_GRAPH, check_header_prefixes, dataset_header
 from cimgraph.utils.model_header import model_header
 
 if TYPE_CHECKING:
@@ -140,7 +140,7 @@ def _dataset_header_xml(profile, header: dict, contexts: list | None,
     return writer.node(dataset), writer.used
 
 
-def write_graph_xml(graph: dict, filename: str, write_identifier: bool = True,
+def write_graph_xml(graph: dict, filename: str, write_identifier: bool | None = None,
                     write_model_header: bool = True, header: dict | None = None,
                     contexts: list[str | dict] | None = None, profile=None) -> None:
     """
@@ -152,7 +152,9 @@ def write_graph_xml(graph: dict, filename: str, write_identifier: bool = True,
     Args:
         graph: The graph of CIM objects to write.
         filename: Output file path.
-        write_identifier: Write the cim:Identity.identifier property.
+        write_identifier: None writes each object's identifier where the profile declares it
+            (CIM18's cim:Identity.identifier; dct:identifier on md:Model), True always
+            (cim:Identity.identifier where the profile declares none), False never.
         write_model_header: Write a header at the top of the file: md:FullModel and
             cim:ModelAuthority, or with `header` the dcat:Dataset block.
         header: Write the dcat:Dataset header of the ENTSO-E metadata layout in place of
@@ -187,7 +189,7 @@ def write_graph_xml(graph: dict, filename: str, write_identifier: bool = True,
         f.write(RDF_XML_CLOSE)
 
 
-def write_xml(network: GraphModel, filename: str, write_identifier: bool = True,
+def write_xml(network: GraphModel, filename: str, write_identifier: bool | None = None,
               write_model_header: bool = True, header: dict | None = None,
               contexts: list[str | dict] | None = None) -> None:
     """Write the network graph to an RDF/XML file. See write_graph_xml for arguments."""

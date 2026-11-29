@@ -7,11 +7,12 @@ from collections import defaultdict
 from uuid import UUID
 
 from cimprofiles.identity import model_authority_namespace
-from cimprofiles.jsonld import document_prefixes, load_vocabulary_units, profile_jsonld
+from cimprofiles.jsonld import document_prefixes, load_vocabulary_units
 from cimprofiles.jsonld.documents import cache_index
 
 from cimgraph.core import get_allow_remote_context
 from cimgraph.core.attribute_utils import get_attr_datatype
+from cimgraph.core.conventions import convention_vocabularies
 from cimgraph.databases import ConnectionInterface, Graph, QueryResponse, reference_key
 from cimgraph.databases.fileparsers.metadata import (ModelHeader, dataset_authority,
                                                      is_header_type, use_model_scope)
@@ -81,7 +82,8 @@ class JSONLDFile(ConnectionInterface):
             self._file_items.append(items)
             datasets = [item for item in [data, *items] if DCAT_DATASET in self._types(item)]
             self.model_headers.append(self._model_header(datasets))
-            vocabularies.extend(self._units_vocabularies(datasets) or self._default_vocabularies())
+            # A file whose header names none is in the profile's default convention
+            vocabularies.extend(self._units_vocabularies(datasets) or convention_vocabularies(self.cim, None))
         # 'Class.attribute' -> pint unit its numbers are written in
         self.units = self._vocabulary_units(dict.fromkeys(vocabularies))
         # @id text -> object read with it, so references find their objects
@@ -181,18 +183,6 @@ class JSONLDFile(ConnectionInterface):
         if header.authority is not None:
             header.authority_uuid = str(model_authority_namespace(header.authority))
         return header
-
-    def _default_vocabularies(self) -> list[str]:
-        """
-        The profile's default units vocabularies, for a file whose header names none.
-        A profile without published JSON-LD documents (a runtime merge) has none: its
-        numbers are read in each CIMUnit's base unit.
-        """
-        try:
-            documents = profile_jsonld(self.cim.__name__)
-        except KeyError:
-            return []
-        return documents['conventions'][documents['default']]
 
     def _vocabulary_units(self, iris) -> dict[str, str]:
         """{'Class.attribute': pint unit} of the vocabularies; files must agree on each unit."""

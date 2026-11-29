@@ -123,14 +123,26 @@ def _resource_iri(value, rdf_resource: str) -> str:
     return rdf_resource + _reference_text(value)
 
 
-def _identifier_tag(obj, namespaces: dict) -> str:
-    """The property element of an object's identifier: dct:identifier where the profile puts
-    the identifier in a bare-term vocabulary (md:Model and its children), else
-    cim:Identity.identifier."""
+def _identifier_tag(obj, namespaces: dict, write_identifier: bool | None) -> str | None:
+    """
+    The property element of an object's identifier, or None to write none.
+
+    write_identifier None follows the profile: a profile that declares the identifier in a
+    namespace writes it, as dct:identifier in a bare-term vocabulary (md:Model and its
+    children) or Identity.identifier in any other (CIM18's cim:Identity.identifier); one
+    that does not (CIM16, CIM17, CGMES) writes none. True also writes cim:Identity.identifier
+    where the profile declares none; False writes none.
+    """
+    if write_identifier is False:
+        return None
     namespace = type(obj).__dataclass_fields__['identifier'].metadata.get('namespace')
     if namespace in BARE_TERM_PREFIXES:
         return f'{_prefix(namespaces, namespace)}:identifier'
-    return 'cim:Identity.identifier'
+    if namespace is not None:
+        return f'{_prefix(namespaces, namespace)}:Identity.identifier'
+    if write_identifier:
+        return 'cim:Identity.identifier'
+    return None
 
 
 def _with_style_mrid(obj, prop: Property, style: str | None = None) -> Property:
@@ -173,16 +185,17 @@ def property_to_xml(prop: Property, namespaces: dict, rdf_resource: str) -> str:
     return f'  <{tag}{attribute}>{escape(_literal_text(prop.value))}</{tag}>\n'
 
 
-def object_to_xml(obj, namespaces: dict | None = None, write_identifier: bool = True) -> str:
+def object_to_xml(obj, namespaces: dict | None = None, write_identifier: bool | None = None) -> str:
     """Render a CIM object as an RDF/XML element. namespaces defaults to the object's
-    profile_namespaces."""
+    profile_namespaces. write_identifier: None writes the identifier where the profile
+    declares it, True always, False never (see _identifier_tag)."""
     namespaces = namespaces or profile_namespaces([type(obj)])
     rdf_about, rdf_resource = rdf_xml_identifiers()
     # The class's own namespace: extension classes (e.g. gad:BatteryInfo) are not cim:
     tag = f'{_prefix(namespaces, obj.__namespace__)}:{obj.__class__.__name__}'
     xml = f'<{tag} {rdf_about}{rdf_identifier(obj)}">\n'
-    if write_identifier:
-        identifier_tag = _identifier_tag(obj, namespaces)
+    identifier_tag = _identifier_tag(obj, namespaces, write_identifier)
+    if identifier_tag is not None:
         xml += f'  <{identifier_tag}>{obj.uri()}</{identifier_tag}>\n'
     for prop in iter_properties(obj):
         xml += property_to_xml(_with_style_mrid(obj, prop), namespaces, rdf_resource)
@@ -209,18 +222,22 @@ def _unit_text(value, unit: str | None) -> str:
     return text[:-2] if text.endswith('.0') else text
 
 
-def object_to_json_ld(obj, namespaces: dict | None = None, units: dict[str, str] | None = None) -> dict:
+def object_to_json_ld(obj, namespaces: dict | None = None, units: dict[str, str] | None = None,
+                     write_identifier: bool | None = None) -> dict:
     """
     Render a CIM object as a JSON-LD node. Repeated properties become lists.
     namespaces defaults to the object's profile_namespaces. units maps 'Class.attribute'
     to the pint unit to write it in (from a units vocabulary); other unit values are
-    written in their CIMUnit class's unit.
+    written in their CIMUnit class's unit. write_identifier is as for object_to_xml.
     """
     namespaces = namespaces or profile_namespaces([type(obj)])
     units = units or {}
     # JSON-LD always identifies objects with urn:uuid: IRIs, as 552-NEW does
     node = {'@id': f'urn:uuid:{obj.uri()}',
             '@type': f'{_prefix(namespaces, obj.__namespace__)}:{obj.__class__.__name__}'}
+    identifier_tag = _identifier_tag(obj, namespaces, write_identifier)
+    if identifier_tag is not None:
+        node[identifier_tag] = obj.uri()
     for prop in iter_properties(obj):
         prop = _with_style_mrid(obj, prop, '552-NEW')
         prefix = _prefix(namespaces, prop.namespace)

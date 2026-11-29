@@ -10,6 +10,7 @@ from defusedxml.ElementTree import parse
 
 from cimgraph.core import (get_cim_profile, get_iec61970_552, get_namespace, get_use_units,
                            get_validation_log_level)
+from cimgraph.core.conventions import convention_vocabularies, vocabularies_units
 from cimgraph.databases import ConnectionInterface, Graph, QueryResponse, reference_key
 from cimgraph.databases.fileparsers.metadata import (ModelHeader, is_header_element,
                                                      parse_metadata, parse_model_header,
@@ -21,8 +22,15 @@ _log = logging.getLogger(__name__)
 class XMLFile(ConnectionInterface):
 
     def __init__(self, filename:str|list[str]=None, namespaces:dict=None,
-                 metadata:str=None):
+                 metadata:str=None, convention:str=None):
+        """convention names the units convention of the file's numbers, one the profile
+        publishes (e.g. 'cgmes': BaseVoltage.nominalVoltage in kV, Conductor.length in km).
+        None reads every number in its CIMUnit's base SI unit."""
         super().__init__()
+        # 'Class.attribute' -> pint unit its numbers are written in
+        self.units = {}
+        if convention is not None:
+            self.units = vocabularies_units(convention_vocabularies(self.cim, convention))
 
         # A metadata graph (IEC 61970-552/-557) names the model's part files.
         # Resolve it into a list of part paths to load into one graph.
@@ -313,7 +321,7 @@ class XMLFile(ConnectionInterface):
                     _log.log(self.log_level, f'Could not parse enumeration {edge_uri}: {error}')
         else:
             value = self.create_value(self.graph, cim_class, identifier, sub_tag,
-                                      sub_element.text, datatype_uri)
+                                      sub_element.text, datatype_uri, self.units.get(sub_tag))
         return value
 
     def parse_node_query(self, graph: dict, query_output: dict) -> Graph:

@@ -60,6 +60,15 @@ class TestSerialization(unittest.TestCase):
         expected = [f'urn:uuid:{m.uri()}' for m in location.Measurements]
         self.assertEqual(node['cim:Location.Measurements'], expected)
 
+    def test_a_cim17_profile_writes_the_identifier_only_when_asked(self):
+        """cimhub_2023 declares no Identity.identifier, so it is written only with write_identifier=True."""
+        self.assertNotIn('Identity.identifier', object_to_xml(self.line))
+        self.assertNotIn('cim:Identity.identifier', object_to_json_ld(self.line))
+        self.assertIn(f'<cim:Identity.identifier>{self.line.uri()}</cim:Identity.identifier>',
+                      object_to_xml(self.line, write_identifier=True))
+        self.assertEqual(object_to_json_ld(self.line, write_identifier=True)['cim:Identity.identifier'],
+                         self.line.uri())
+
     def test_literals_are_escaped(self):
         line = cim.ACLineSegment(name='A & B <"x">')
         document = rdf_xml_open(profile_namespaces([type(line)])) + object_to_xml(line) + RDF_XML_CLOSE

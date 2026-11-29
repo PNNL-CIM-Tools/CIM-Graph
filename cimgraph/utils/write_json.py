@@ -16,7 +16,7 @@ _log = logging.getLogger(__name__)
 
 def write_json_ld(network: GraphModel, filename: str, indent: int = 4,
                   convention: str | None = None, header: dict | None = None,
-                  contexts: list[str | dict] | None = None) -> None:
+                  contexts: list[str | dict] | None = None, write_identifier: bool | None = None) -> None:
     """
     Write the network graph to a JSON-LD file in the ENTSO-E metadata layout: the
     top-level map is the dcat:Dataset header (see dataset_header) and its @graph, a
@@ -36,6 +36,8 @@ def write_json_ld(network: GraphModel, filename: str, indent: int = 4,
             header and the model scope (dct:title, md:Model.modelingAuthoritySet, unless set).
         contexts: Further contexts (URLs or inline maps) defining the header's other
             prefixes, written after the profile's context.
+        write_identifier: None writes each object's identifier where the profile declares it
+            (CIM18's cim:Identity.identifier; dct:identifier on md:Model), True always, False never.
     """
     namespaces = profile_namespaces(network.graph)
     profile_context, vocabularies, units = profile_context_and_units(network.cim, convention)
@@ -46,7 +48,7 @@ def write_json_ld(network: GraphModel, filename: str, indent: int = 4,
     nodes = []
     for cim_class in sorted(network.graph, key=lambda cls: cls.__name__):
         for obj in sorted(network.graph[cim_class].values(), key=lambda obj: obj.uri()):
-            nodes.append(object_to_json_ld(obj, namespaces, units))
+            nodes.append(object_to_json_ld(obj, namespaces, units, write_identifier))
         _log.info(f'wrote {len(network.graph[cim_class])} {cim_class.__name__} objects')
 
     document = {'@context': context[0] if len(context) == 1 else context, **dataset, '@graph': nodes}
