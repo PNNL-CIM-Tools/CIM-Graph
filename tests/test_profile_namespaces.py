@@ -32,8 +32,8 @@ def test_profile_without_namespaces_raises():
         profile_namespaces([cls])
 
 
-def test_write_xml_declares_the_cim18v17_namespaces(tmp_path, monkeypatch):
-    """No namespaces argument: the header comes from cim18v17's NAMESPACES."""
+def test_write_xml_declares_the_cim18v17_namespaces_it_uses(tmp_path, monkeypatch):
+    """The header declares cim18v17's NAMESPACES that the file uses, and no others (eumd)."""
     monkeypatch.setenv('CIMG_CIM_PROFILE', 'cim18v17')
     from cimgraph.core.env_vars import get_cim_profile
     from cimgraph.models import FeederModel
@@ -43,12 +43,17 @@ def test_write_xml_declares_the_cim18v17_namespaces(tmp_path, monkeypatch):
 
     network = FeederModel(connection=None, container=cim.Feeder(mRID='fdr_1'), distributed=False)
     network.add_to_graph(cim.ACLineSegment(mRID='ln_1', name='line 1'))
+    network.add_to_graph(cim.BatteryInfo(mRID='bat_1'))
     out = tmp_path / 'out.xml'
     write_xml(network, str(out))
 
     text = out.read_text(encoding='utf-8')
-    assert 'xmlns:cim="http://cim.ucaiug.io/cim101/draft#"' in text
-    assert 'xmlns:gad="http://gridappsd.org/CIM/extension#"' in text
+    declared = text.split('>', 2)[1]
+    assert 'xmlns:cim="http://cim.ucaiug.io/cim101/draft#"' in declared
+    assert 'xmlns:gad="http://gridappsd.org/CIM/extension#"' in declared
+    assert 'xmlns:md=' in declared     # md:FullModel
+    for unused in ('eumd', 'eu', 'prov', 'dcat', 'nc'):
+        assert f'xmlns:{unused}=' not in declared
     root = ElementTree.parse(out).getroot()
     assert root.find('{http://cim.ucaiug.io/cim101/draft#}ACLineSegment') is not None
     get_cim_profile.cache_clear()

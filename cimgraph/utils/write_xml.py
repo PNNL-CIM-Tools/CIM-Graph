@@ -11,7 +11,7 @@ from cimgraph.core import get_allow_remote_context, get_cim_profile
 from cimgraph.core.conventions import profile_documents
 from cimgraph.core.serialization import (RDF_XML_CLOSE, object_to_xml, profile_namespaces,
                                          profile_objects, rdf_id_text, rdf_xml_identifiers,
-                                         rdf_xml_open)
+                                         rdf_xml_open, used_namespaces)
 from cimgraph.utils.dataset_header import RDFG_GRAPH, check_header_prefixes, dataset_header
 from cimgraph.utils.model_header import model_header
 
@@ -147,8 +147,8 @@ def write_graph_xml(graph: dict, filename: str, write_identifier: bool | None = 
     """
     Write a graph dict ({cim_class: {identifier: obj}}) to an RDF/XML file.
     Classes are written in alphabetical order and objects sorted by URI, so
-    output is stable between runs. The header declares the profile's namespaces
-    (profile_namespaces).
+    output is stable between runs. The file declares the namespaces it uses, of the
+    profile (profile_namespaces) and the header (used_namespaces).
 
     With a part of the graph's merged profile as `profile` (cim18v17.connectivity_unbalanced),
     only the triples of that part are written (see profile_objects), and the dcat:Dataset header (`header`) conforms
@@ -188,13 +188,15 @@ def write_graph_xml(graph: dict, filename: str, write_identifier: bool | None = 
         header_xml = _model_header_xml()
     else:
         header_xml = ''
+    elements = [header_xml]
+    for cim_class, attributes, objects in written:
+        for obj in objects:
+            elements.append(object_to_xml(obj, all_namespaces, write_identifier, attributes))
+        _log.info(f'wrote {len(objects)} {cim_class.__name__} objects')
+    body = ''.join(elements)
     with open(filename, 'w', encoding='utf-8') as f:
-        f.write(rdf_xml_open(all_namespaces))
-        f.write(header_xml)
-        for cim_class, attributes, objects in written:
-            for obj in objects:
-                f.write(object_to_xml(obj, all_namespaces, write_identifier, attributes))
-            _log.info(f'wrote {len(objects)} {cim_class.__name__} objects')
+        f.write(rdf_xml_open(used_namespaces(all_namespaces, body)))
+        f.write(body)
         f.write(RDF_XML_CLOSE)
 
 
