@@ -133,6 +133,34 @@ network = FeederModel(container=None, connection=file)
 utils.write_xml(network=network, filename='round_trip.xml')
 ```
 
+### Writing split exports, one file per part
+
+`write_xml`, `write_graph_xml` and `write_json_ld` take `profile=`, a part module of the
+network's merged profile, and write only the triples that part defines. Each file declares the
+part's namespaces and conforms to that part alone (JSON-LD: the part's `@context` and units
+vocabulary in `dct:conformsTo`):
+
+```python
+import importlib
+from cimgraph import utils
+from cimgraph.databases import XMLFile
+
+# network built with CIMG_CIM_PROFILE=cimprofiles.cim18.cim18v17
+for name in ['connectivity_unbalanced', 'electrical_unbalanced', 'location', 'asset']:
+    part = importlib.import_module(f'cimprofiles.cim18.cim18v17.{name}')
+    utils.write_xml(network, f'parts/{name}.xml', profile=part)
+    utils.write_json_ld(network, f'parts/{name}.jsonld', profile=part)
+
+# The part files read back together as the whole graph
+file = XMLFile(filename=[f'parts/{name}.xml' for name in ['connectivity_unbalanced', 'electrical_unbalanced']])
+```
+
+A part writes an attribute when one of its classes declares it, abstract classes included: the
+location part declares only `PowerSystemResource.Location`, and writes it for every line, load
+and switch that has one. It writes the objects of the classes it lists, and any other object with
+a value for one of its attributes; every object written keeps its `mRID`, `name` and
+`description`. Without `profile`, every class and attribute of the graph is written, as before.
+
 See the [cimprofiles README](https://github.com/PNNL-CIM-Tools/CIM-Profiles/blob/main/src/cimprofiles/README.md) for the full list of available profiles and sub-profiles.
 
 ## Environment Variables

@@ -88,6 +88,29 @@ metadata classes under `md:Model` (`md:FullModel` is the parent of `gad:GridAsse
   raises `ValueError`. `cimgraph.core.conventions` holds the convention lookup the readers and
   writers share.
 
+### Per-profile exports: one file per part (#239)
+
+- `write_xml`, `write_graph_xml` and `write_json_ld` take `profile=`, a part module of the
+  graph's merged profile (e.g. `cimprofiles.cim18.cim18v17.connectivity_unbalanced`), and write
+  only that part's triples, so a merged-profile graph exports as `connectivity_unbalanced.xml`,
+  `electrical_unbalanced.xml`, … Without `profile` (or with the merged profile itself) the output
+  is unchanged.
+- An attribute is written when the part has a class named after the attribute's declaring
+  class with that field. Abstract parents count: the location part declares only
+  `PowerSystemResource.Location` and writes it for every equipment class; connectivity writes
+  `Conductor.length` of an `ACLineSegment`. `IdentifiedObject.mRID`, `name` and `description`
+  are written for every written object, even by parts whose `IdentifiedObject` declares none.
+- An object is written when the part lists its class (`__all__`), or when it has a value for
+  one of the part's attributes (an `ACLineSegment` with a `Location`, in the location file).
+- Each file conforms to its part alone: its namespaces are the part's, and JSON-LD writes the
+  part's `@context` and `si` units vocabulary in `dct:conformsTo`, as does the XML
+  `dcat:Dataset` header (`header=`). JSON-LD part files need a cim-profiles release whose
+  `profile_jsonld` resolves part packages; with a11 they raise `KeyError`.
+- The part files read back together as one graph: `XMLFile([...])`, `JSONLDFile([...])`.
+- `serialization.profile_objects(graph, profile)` returns the `(class, attributes, objects)` a
+  profile writes; `object_to_xml`, `object_to_json_ld` and `iter_properties` take the
+  `attributes` to write (default: all serialized).
+
 ### Package metadata: frame and boundary datasets
 
 - `XMLFile(metadata=...)` and `parse_metadata` read the DCAT layout of the ENTSO-E Metadata for
