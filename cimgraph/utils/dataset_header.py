@@ -4,10 +4,12 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from cimprofiles.jsonld import document_prefixes, load_vocabulary_units, profile_jsonld
+from cimprofiles.jsonld import document_prefixes
 from cimprofiles.jsonld.build import build_context
 
 from cimgraph.core import get_allow_remote_context
+from cimgraph.core.conventions import (convention_vocabularies, profile_documents,
+                                       vocabularies_units)
 from cimgraph.utils.model_header import model_header
 
 # The type of a dataset whose @graph is a named graph, as Nordic44 and KGraphPy write it
@@ -97,15 +99,6 @@ def check_header_prefixes(context: list, namespaces: dict[str, str], header: dic
     return context_namespaces
 
 
-def profile_documents(profile) -> dict | None:
-    """The published JSON-LD documents of a profile module (profile_jsonld), or None for a
-    runtime-merged profile, which has none."""
-    try:
-        return profile_jsonld(profile.__name__)
-    except KeyError:
-        return None
-
-
 def profile_context_and_units(profile, convention: str | None) -> tuple[str | dict, list[str], dict[str, str]]:
     """
     (@context, vocabulary IRIs, {'Class.attribute': unit}) for a profile module.
@@ -113,17 +106,7 @@ def profile_context_and_units(profile, convention: str | None) -> tuple[str | di
     vocabularies (default: the profile's default convention). A runtime-merged profile has
     none: its context is written inline and numbers are in each CIMUnit's base unit.
     """
+    vocabularies = convention_vocabularies(profile, convention)
     documents = profile_documents(profile)
-    if documents is None:
-        if convention is not None:
-            raise ValueError(f'{profile.__name__} has no published units conventions')
-        return build_context(profile)['@context'], [], {}
-    convention = convention or documents['default']
-    if convention not in documents['conventions']:
-        raise ValueError(f'Unknown units convention {convention!r}; '
-                         f'{profile.__name__} has {", ".join(documents["conventions"])}')
-    vocabularies = documents['conventions'][convention]
-    units = {}
-    for iri in vocabularies:
-        units.update(load_vocabulary_units(iri))
-    return documents['context'], vocabularies, units
+    context = build_context(profile)['@context'] if documents is None else documents['context']
+    return context, vocabularies, vocabularies_units(vocabularies)

@@ -1,13 +1,14 @@
-"""Header vocabulary terms (dct:issued, dcat:version, adms:versionNotes, eumd:processType) are
+"""Header vocabulary terms (dct:issued, dcat:version, adms:versionNotes) are
 written and read by their bare names, on the md:Model children of the cim18v17 metadata
 profile. md: terms keep their class (md:Model.modelingAuthoritySet). A reference to a resource
-outside the model (a licence, a process) is kept as its IRI. A part file's md:FullModel or
+outside the model (a licence, a profile) is kept as its IRI. A part file's md:FullModel or
 dcat:Dataset header is never read as an object, though the profile declares both classes."""
 import json
 from collections import defaultdict
 from types import SimpleNamespace
 
 import pytest
+from cimprofiles.jsonld.build import HEADER_TERMS
 
 from cimgraph.core import get_cim_profile
 from cimgraph.core.serialization import object_to_json_ld, profile_namespaces
@@ -23,7 +24,6 @@ pytestmark = pytest.mark.skipif(
     reason='cim-profiles has no adms:versionNotes on md:Model yet (0.2.0a11 has)')
 
 LICENSE = 'https://creativecommons.org/licenses/by/4.0/'
-PROCESS = 'https://gridkitchen.pnnl.gov/process/IGM'
 EQUIPMENT_PROFILE = 'http://iec.ch/TC57/ns/CIM/CoreEquipment-EU/3.0'
 MD = 'http://iec.ch/TC57/61970-552/ModelDescription/1#'
 
@@ -40,7 +40,7 @@ def assembly(monkeypatch):
     area = cim.FrameModel(description='Distribution area', version='1.0.0', issued='2026-11-19T17:00:00Z',
                           versionNotes='First version.', modelingAuthoritySet='https://example.org/authority',
                           spatial=frame, RepresentedFrame=frame, requires=[boundary], license=LICENSE,
-                          processType=PROCESS, conformsTo=[EQUIPMENT_PROFILE])
+                          conformsTo=[EQUIPMENT_PROFILE])
     package = cim.GridAssembly(description='package', version='1.0.0', GridModelParts=[area, boundary])
     graph = defaultdict(dict)
     for obj in (frame, boundary, area, package):
@@ -52,7 +52,7 @@ def assembly(monkeypatch):
 def _assert_read_back(assembly, graph):
     area = graph[cim.FrameModel][assembly.area.identifier]
     for attribute in ('description', 'version', 'issued', 'versionNotes', 'modelingAuthoritySet',
-                      'license', 'processType', 'conformsTo'):
+                      'license', 'conformsTo'):
         assert getattr(area, attribute) == getattr(assembly.area, attribute), attribute
     assert area.spatial is area.RepresentedFrame is graph[cim.Frame][assembly.frame.identifier]
     assert area.requires == [graph[cim.BoundaryModel][assembly.boundary.identifier]]
@@ -79,10 +79,9 @@ def test_rdf_xml_writes_and_reads_bare_header_terms(assembly, tmp_path):
                     f'<dct:spatial rdf:resource="urn:uuid:{assembly.frame.uri()}"/>',
                     # External IRIs are written as they are, without the urn:uuid: prefix
                     f'<dct:license rdf:resource="{LICENSE}"/>',
-                    f'<eumd:processType rdf:resource="{PROCESS}"/>',
                     f'<dct:conformsTo rdf:resource="{EQUIPMENT_PROFILE}"/>'):
         assert element in text
-    assert 'Model.versionNotes' not in text and 'Model.processType' not in text
+    assert 'Model.versionNotes' not in text
     assert 'Identity.identifier' not in text.split('<gad:FrameModel ')[1].split('</gad:FrameModel>')[0]
 
     _assert_read_back(assembly, XMLFile(str(filename)).create_new_graph(container=None))
@@ -91,15 +90,39 @@ def test_rdf_xml_writes_and_reads_bare_header_terms(assembly, tmp_path):
 def test_json_ld_writes_and_reads_bare_header_terms(assembly, tmp_path):
     namespaces = profile_namespaces(assembly.graph)
     node = object_to_json_ld(assembly.area, namespaces)
-    assert {'dct:description', 'dcat:version', 'dct:issued', 'adms:versionNotes', 'eumd:processType',
+    assert {'dct:description', 'dcat:version', 'dct:issued', 'adms:versionNotes',
             'md:Model.modelingAuthoritySet', 'dct:requires', 'dct:spatial'} <= set(node)
-    assert (node['dct:license'], node['eumd:processType']) == (LICENSE, PROCESS)
+    assert (node['dct:license'], node['dct:conformsTo']) == (LICENSE, EQUIPMENT_PROFILE)
+    assert node['dct:identifier'] == assembly.area.uri()
+    assert 'cim:Identity.identifier' not in node
 
     filename = tmp_path / 'assembly.jsonld'
     nodes = [object_to_json_ld(obj, namespaces) for objects in assembly.graph.values() for obj in objects.values()]
     filename.write_text(json.dumps({'@context': namespaces, '@graph': nodes}), encoding='utf-8')
 
     _assert_read_back(assembly, JSONLDFile(str(filename)).create_new_graph(container=None))
+
+
+def test_header_terms_type_literal_fields(assembly, tmp_path, monkeypatch):
+    """A literal field the header terms type as a link (prov:atLocation, an anyURI) or a date is
+    written so that RDF/XML states what the JSON-LD context says, and reads back as its text."""
+    # cim-profiles 0.2.0a11 has no prov: header terms; drop this once the pin includes them
+    for term, coercion in (('prov:atLocation', '@id'), ('prov:generatedAtTime', 'xsd:dateTime')):
+        monkeypatch.setitem(HEADER_TERMS, term, {'@type': coercion})
+    assembly.area.atLocation = 'https://example.org/site'
+    assembly.area.generatedAtTime = '2026-11-19T17:00:00Z'
+
+    filename = tmp_path / 'assembly.xml'
+    write_graph_xml(assembly.graph, str(filename))
+    text = filename.read_text()
+    assert '<prov:atLocation rdf:resource="https://example.org/site"/>' in text
+    assert ('<prov:generatedAtTime rdf:datatype="http://www.w3.org/2001/XMLSchema#dateTime">'
+            '2026-11-19T17:00:00Z</prov:generatedAtTime>') in text
+    node = object_to_json_ld(assembly.area, profile_namespaces(assembly.graph))
+    assert node['prov:atLocation'] == 'https://example.org/site'
+
+    area = XMLFile(str(filename)).create_new_graph(container=None)[cim.FrameModel][assembly.area.identifier]
+    assert (area.atLocation, area.generatedAtTime) == ('https://example.org/site', '2026-11-19T17:00:00Z')
 
 
 def test_a_dataset_header_is_not_an_object(assembly, tmp_path):
@@ -112,7 +135,7 @@ def test_a_dataset_header_is_not_an_object(assembly, tmp_path):
     for connection in (XMLFile(str(xml_file)), JSONLDFile(str(json_file))):
         graph = connection.create_new_graph(container=None)
         assert cim.Dataset not in graph and cim.FullModel not in graph
-        assert graph[cim.FrameModel][assembly.area.identifier].processType == PROCESS
+        assert graph[cim.FrameModel][assembly.area.identifier].license == LICENSE
         (model_header,) = connection.model_headers
         assert model_header.created is not None
 

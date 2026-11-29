@@ -6,6 +6,7 @@ module only renders those properties in each output format.
 """
 from __future__ import annotations
 
+import logging
 import sys
 from typing import Iterable
 from xml.sax.saxutils import escape
@@ -14,9 +15,12 @@ from cimprofiles.identity import as_uuid, normalize_identifier
 from cimprofiles.jsonld.build import HEADER_TERMS
 from cimprofiles.merge import merge_namespaces
 
-from cimgraph.core.attribute_utils import BARE_TERM_PREFIXES, Property, iter_properties
+from cimgraph.core.attribute_utils import (BARE_TERM_PREFIXES, Property, get_attr_declaring_class,
+                                           get_serialized_attributes, iter_properties)
 from cimgraph.core.env_vars import get_iec61970_552, get_namespace, get_url
 from cimgraph.core.validation import is_external_iri, validate_iri_text
+
+_log = logging.getLogger(__name__)
 
 RDF_NAMESPACE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#'
 MD_NAMESPACE = 'http://iec.ch/TC57/61970-552/ModelDescription/1#'
@@ -25,6 +29,10 @@ XSD_NAMESPACE = 'http://www.w3.org/2001/XMLSchema#'
 # The file format's own namespaces. CIM and extension prefixes come from the profile
 # (profile_namespaces).
 SERIALIZATION_NAMESPACES = {'md': MD_NAMESPACE, 'rdf': RDF_NAMESPACE}
+
+# The naming of IdentifiedObject every part of a merged profile writes for the objects it writes,
+# though some parts' IdentifiedObject declares none (cim18v17's asset, protection and nc_schedule)
+NAMING_ATTRIBUTES = frozenset({'mRID', 'name', 'description'})
 
 RDF_XML_CLOSE = '</rdf:RDF>\n'
 
@@ -123,14 +131,73 @@ def _resource_iri(value, rdf_resource: str) -> str:
     return rdf_resource + _reference_text(value)
 
 
-def _identifier_tag(obj, namespaces: dict) -> str:
-    """The property element of an object's identifier: dct:identifier where the profile puts
-    the identifier in a bare-term vocabulary (md:Model and its children), else
-    cim:Identity.identifier."""
+def _profile_attributes(cim_class: type, profile) -> tuple[str, ...]:
+    """
+    The serialized attributes of cim_class that `profile` declares: those whose declaring class
+    in cim_class's hierarchy is a class of the profile with that field (a location part's
+    PowerSystemResource.Location for an ACLineSegment), and NAMING_ATTRIBUTES.
+    """
+    attributes = []
+    for attribute in get_serialized_attributes(cim_class):
+        profile_class = getattr(profile, get_attr_declaring_class(cim_class, attribute).__name__, None)
+        if attribute in NAMING_ATTRIBUTES or attribute in getattr(profile_class, '__dataclass_fields__', {}):
+            attributes.append(attribute)
+    return tuple(attributes)
+
+
+def _has_value(obj, attributes: tuple[str, ...]) -> bool:
+    """Whether the object has a value for one of the attributes other than its naming."""
+    for attribute in attributes:
+        value = getattr(obj, attribute)
+        if attribute not in NAMING_ATTRIBUTES and value is not None and value != []:
+            return True
+    return False
+
+
+def profile_objects(graph: dict, profile) -> list[tuple[type, tuple[str, ...], list]]:
+    """
+    The objects of a graph ({cim_class: {identifier: obj}}) that `profile` writes, as
+    [(cim_class, attributes, objects)], classes by name and objects by URI, so output is stable
+    between runs. A part of the graph's merged profile (cim18v17.location) so writes only its own
+    triples: the attributes it declares (see _profile_attributes), of the objects of the
+    classes it lists (__all__) and of any other object that has a value for one of them other
+    than its naming (an ACLineSegment with a Location). profile None writes every object with
+    all its serialized attributes.
+    """
+    written = []
+    for cim_class in sorted(graph, key=lambda cls: cls.__name__):
+        objects = sorted(graph[cim_class].values(), key=lambda obj: obj.uri())
+        if profile is None:
+            attributes = get_serialized_attributes(cim_class)
+        else:
+            attributes = _profile_attributes(cim_class, profile)
+            if cim_class.__name__ not in profile.__all__:
+                objects = [obj for obj in objects if _has_value(obj, attributes)]
+        if objects:
+            written.append((cim_class, attributes, objects))
+    return written
+
+
+def _identifier_tag(obj, namespaces: dict, write_identifier: bool | None) -> str | None:
+    """
+    The property element of an object's identifier, or None to write none.
+
+    write_identifier None follows the profile: a profile that declares the identifier in a
+    namespace writes it, as dct:identifier in a bare-term vocabulary (md:Model and its
+    children) or Identity.identifier in any other (CIM18's cim:Identity.identifier); one
+    that does not (CIM16, CIM17, CGMES) writes none. True also writes cim:Identity.identifier
+    where the profile declares none; False writes none.
+    """
+    if write_identifier is False:
+        return None
     namespace = type(obj).__dataclass_fields__['identifier'].metadata.get('namespace')
     if namespace in BARE_TERM_PREFIXES:
         return f'{_prefix(namespaces, namespace)}:identifier'
-    return 'cim:Identity.identifier'
+    if namespace is not None:
+        return f'{_prefix(namespaces, namespace)}:Identity.identifier'
+    if write_identifier:
+        return 'cim:Identity.identifier'
+    return None
 
 
 def _with_style_mrid(obj, prop: Property, style: str | None = None) -> Property:
@@ -173,18 +240,21 @@ def property_to_xml(prop: Property, namespaces: dict, rdf_resource: str) -> str:
     return f'  <{tag}{attribute}>{escape(_literal_text(prop.value))}</{tag}>\n'
 
 
-def object_to_xml(obj, namespaces: dict | None = None, write_identifier: bool = True) -> str:
+def object_to_xml(obj, namespaces: dict | None = None, write_identifier: bool | None = None,
+                  attributes: tuple[str, ...] | None = None) -> str:
     """Render a CIM object as an RDF/XML element. namespaces defaults to the object's
-    profile_namespaces."""
+    profile_namespaces. write_identifier: None writes the identifier where the profile
+    declares it, True always, False never (see _identifier_tag). attributes: those to write
+    (default: all serialized; a part's, see profile_objects)."""
     namespaces = namespaces or profile_namespaces([type(obj)])
     rdf_about, rdf_resource = rdf_xml_identifiers()
     # The class's own namespace: extension classes (e.g. gad:BatteryInfo) are not cim:
     tag = f'{_prefix(namespaces, obj.__namespace__)}:{obj.__class__.__name__}'
     xml = f'<{tag} {rdf_about}{rdf_identifier(obj)}">\n'
-    if write_identifier:
-        identifier_tag = _identifier_tag(obj, namespaces)
+    identifier_tag = _identifier_tag(obj, namespaces, write_identifier)
+    if identifier_tag is not None:
         xml += f'  <{identifier_tag}>{obj.uri()}</{identifier_tag}>\n'
-    for prop in iter_properties(obj):
+    for prop in iter_properties(obj, attributes):
         xml += property_to_xml(_with_style_mrid(obj, prop), namespaces, rdf_resource)
     return xml + f'</{tag}>\n'
 
@@ -209,19 +279,24 @@ def _unit_text(value, unit: str | None) -> str:
     return text[:-2] if text.endswith('.0') else text
 
 
-def object_to_json_ld(obj, namespaces: dict | None = None, units: dict[str, str] | None = None) -> dict:
+def object_to_json_ld(obj, namespaces: dict | None = None, units: dict[str, str] | None = None,
+                     write_identifier: bool | None = None, attributes: tuple[str, ...] | None = None) -> dict:
     """
     Render a CIM object as a JSON-LD node. Repeated properties become lists.
     namespaces defaults to the object's profile_namespaces. units maps 'Class.attribute'
     to the pint unit to write it in (from a units vocabulary); other unit values are
-    written in their CIMUnit class's unit.
+    written in their CIMUnit class's unit. write_identifier and attributes are as for
+    object_to_xml.
     """
     namespaces = namespaces or profile_namespaces([type(obj)])
     units = units or {}
     # JSON-LD always identifies objects with urn:uuid: IRIs, as 552-NEW does
     node = {'@id': f'urn:uuid:{obj.uri()}',
             '@type': f'{_prefix(namespaces, obj.__namespace__)}:{obj.__class__.__name__}'}
-    for prop in iter_properties(obj):
+    identifier_tag = _identifier_tag(obj, namespaces, write_identifier)
+    if identifier_tag is not None:
+        node[identifier_tag] = obj.uri()
+    for prop in iter_properties(obj, attributes):
         prop = _with_style_mrid(obj, prop, '552-NEW')
         prefix = _prefix(namespaces, prop.namespace)
         key = f'{prefix}:{prop.name}'

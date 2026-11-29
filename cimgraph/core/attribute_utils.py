@@ -7,14 +7,15 @@ from enum import Enum
 from functools import cache
 from typing import Any, Iterator, NamedTuple
 
+from cimprofiles.jsonld.build import HEADER_TERMS
 from cimprofiles.units import CIMUnit
 
 _log = logging.getLogger(__name__)
 
 
 # The vocabularies CIM borrows terms from, and their prefixes: W3C's and ENTSO-E's header
-# metadata (eumd). Their terms keep their own name (dct:issued, adms:versionNotes,
-# eumd:processType), where a CIM property is named by its declaring class
+# metadata (eumd). Their terms keep their own name (dct:issued, adms:versionNotes),
+# where a CIM property is named by its declaring class
 # (cim:IdentifiedObject.name). IEC 61970-552's md: names its terms by class too
 # (md:Model.modelingAuthoritySet), so it is not one of them.
 BARE_TERM_PREFIXES = {
@@ -151,6 +152,14 @@ def get_serialized_attributes(cim_class:dataclass) -> tuple[str, ...]:
                 attributes.append(attribute)
     return tuple(attributes)
 
+def is_link_term(namespace: str, attribute: str) -> bool:
+    """Whether a bare term's values are links, though its field is a literal: HEADER_TERMS
+    types it @id, as the JSON-LD contexts do (prov:atLocation, an anyURI), so every writer
+    states the same triple."""
+    prefix = BARE_TERM_PREFIXES.get(namespace)
+    return prefix is not None and HEADER_TERMS.get(f'{prefix}:{attribute}', {}).get('@type') == '@id'
+
+
 def field_properties(cim_class:dataclass, attribute:str, value:Any) -> list[Property]:
     """Classify an attribute value into Properties. Lists yield one Property per item."""
     if value is None or value == []:
@@ -161,7 +170,7 @@ def field_properties(cim_class:dataclass, attribute:str, value:Any) -> list[Prop
         name = attribute
     else:
         name = f'{get_attr_declaring_class(cim_class, attribute).__name__}.{attribute}'
-    is_association = attr_field.metadata['type'] == 'Association'
+    is_association = attr_field.metadata['type'] == 'Association' or is_link_term(namespace, attribute)
 
     values = value if isinstance(value, list) else [value]
     properties = []
@@ -205,8 +214,11 @@ def diff_attributes(a:object, b:object) -> dict[str, tuple[Any, Any]]:
             differences[attribute] = (a_value, b_value)
     return differences
 
-def iter_properties(obj:object) -> Iterator[Property]:
-    """Yield every serializable Property of a CIM object."""
+def iter_properties(obj:object, attributes:tuple[str, ...] | None = None) -> Iterator[Property]:
+    """Yield every serializable Property of a CIM object, or those of the given attributes
+    (a part profile's; see serialization.profile_objects)."""
     cim_class = obj.__class__
-    for attribute in get_serialized_attributes(cim_class):
+    if attributes is None:
+        attributes = get_serialized_attributes(cim_class)
+    for attribute in attributes:
         yield from field_properties(cim_class, attribute, getattr(obj, attribute))
