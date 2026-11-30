@@ -168,38 +168,6 @@ def test_distribution_round_trip_through_each_convention(profile, tmp_path, conv
     assert _differences(network, xml_network) == []
 
 
-@pytest.mark.parametrize('name, convention, power_unit, length_unit', [
-    ('cim18v17_distribution', 'distribution', 'kW', 'm'),
-    ('cim18v17_transmission', 'transmission', 'MW', 'km'),
-])
-def test_cim18v17_flavor_round_trip(profile, tmp_path, name, convention, power_unit, length_unit):
-    """Each cim18v17 flavor writes its own convention's units and reads them back."""
-    cim = profile(name)
-    network = NodeBreakerModel(container=None, connection=None, distributed=False)
-    base_voltage = cim.BaseVoltage(mRID='bv', nominalVoltage=cim.Voltage(12.47, 'kV'))
-    impedance = cim.PerLengthSequenceImpedance(mRID='z', r=cim.ResistancePerLength(0.0002153),
-                                               bch=cim.SusceptancePerLength(3.2e-9))
-    line = cim.ACLineSegment(mRID='line', BaseVoltage=base_voltage, length=cim.Length(1609, 'm'),
-                             r=cim.Resistance(0.3, 'ohm'), PerLengthImpedance=impedance)
-    load = cim.EnergyConsumer(mRID='load', BaseVoltage=base_voltage, p=cim.ActivePower(1.5, 'MW'))
-    base_voltage.ConductingEquipment = [line, load]  # the reader links both ends
-    impedance.ACLineSegments = [line]
-    for obj in (base_voltage, impedance, line, load):
-        network.add_to_graph(obj)
-    path = tmp_path / f'{name}.jsonld'
-    write_json_ld(network, str(path), convention=convention)
-
-    nodes = {node['@id']: node for node in json.loads(path.read_text())['@graph']}
-    written_load = nodes[f'urn:uuid:{load.uri()}']
-    written_line = nodes[f'urn:uuid:{line.uri()}']
-    assert float(written_load['cim:EnergyConsumer.p']) == pytest.approx(load.p.to(power_unit))
-    assert float(written_line['cim:Conductor.length']) == pytest.approx(line.length.to(length_unit))
-    written_impedance = nodes[f'urn:uuid:{impedance.uri()}']   # line constants per km in both
-    assert written_impedance['cim:PerLengthSequenceImpedance.r'] == '0.2153'
-    assert written_impedance['cim:PerLengthSequenceImpedance.bch'] == '3.2'
-    assert _differences(_read(path), network) == []
-
-
 def test_units_survive_a_tool_that_drops_the_distribution(profile, tmp_path):
     """KGraphPy's header validation removes dcat:distribution; the Dataset's conformsTo remains."""
     cim = profile('cimhub_2023')

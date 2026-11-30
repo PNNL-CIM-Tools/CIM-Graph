@@ -13,9 +13,6 @@ from cimgraph.utils.write_xml import write_graph_xml
 
 PROFILE = 'cimprofiles.cim18.cim18v17'
 cim = pytest.importorskip(PROFILE)
-pytestmark = pytest.mark.skipif(
-    cim.Identity.__dataclass_fields__['identifier'].metadata.get('namespace') is None,
-    reason='cim-profiles has no CIM18 Identity.identifier yet')
 
 
 @pytest.fixture
