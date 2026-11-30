@@ -7,14 +7,29 @@ from enum import Enum
 from functools import cache
 from typing import Any, Iterator, NamedTuple
 
+from cimprofiles.jsonld.build import HEADER_TERMS
 from cimprofiles.units import CIMUnit
 
 _log = logging.getLogger(__name__)
 
 
+# The vocabularies CIM borrows terms from, and their prefixes: W3C's and ENTSO-E's header
+# metadata (eumd). Their terms keep their own name (dct:issued, adms:versionNotes),
+# where a CIM property is named by its declaring class
+# (cim:IdentifiedObject.name). IEC 61970-552's md: names its terms by class too
+# (md:Model.modelingAuthoritySet), so it is not one of them.
+BARE_TERM_PREFIXES = {
+    'http://purl.org/dc/terms/': 'dct',
+    'http://www.w3.org/ns/dcat#': 'dcat',
+    'http://www.w3.org/ns/adms#': 'adms',
+    'http://www.w3.org/ns/prov#': 'prov',
+    'https://cim4.eu/ns/Metadata-European#': 'eumd',
+}
+
+
 class Property(NamedTuple):
     """One serializable value of a CIM object attribute."""
-    name: str       # RDF property name, e.g. 'ACLineSegment.length'
+    name: str       # RDF property name, e.g. 'ACLineSegment.length', or 'issued' (a bare term)
     namespace: str  # namespace of the attribute
     kind: str       # 'literal', 'unit', 'enum', or 'reference'
     value: Any      # a single value (list attributes yield one Property per item)
@@ -50,6 +65,13 @@ def get_attr_field(cim_class:dataclass, attribute:str):
         return None
     else:
         return cim_class.__dataclass_fields__[attribute]
+
+
+def is_bare_term(cim_class:dataclass, attribute:str) -> bool:
+    """Whether the attribute is a field of the class in a vocabulary of BARE_TERM_PREFIXES,
+    read and written by its bare name ('issued')."""
+    attr_field = cim_class.__dataclass_fields__.get(attribute)
+    return attr_field is not None and attr_field.metadata.get('namespace') in BARE_TERM_PREFIXES
 
 
 def get_attr_datatype(cim_class:dataclass, attribute:str) -> list[str]:
@@ -130,14 +152,25 @@ def get_serialized_attributes(cim_class:dataclass) -> tuple[str, ...]:
                 attributes.append(attribute)
     return tuple(attributes)
 
+def is_link_term(namespace: str, attribute: str) -> bool:
+    """Whether a bare term's values are links, though its field is a literal: HEADER_TERMS
+    types it @id, as the JSON-LD contexts do (prov:atLocation, an anyURI), so every writer
+    states the same triple."""
+    prefix = BARE_TERM_PREFIXES.get(namespace)
+    return prefix is not None and HEADER_TERMS.get(f'{prefix}:{attribute}', {}).get('@type') == '@id'
+
+
 def field_properties(cim_class:dataclass, attribute:str, value:Any) -> list[Property]:
     """Classify an attribute value into Properties. Lists yield one Property per item."""
     if value is None or value == []:
         return []
     attr_field = get_attr_field(cim_class, attribute)
-    name = f'{get_attr_declaring_class(cim_class, attribute).__name__}.{attribute}'
     namespace = attr_field.metadata['namespace']
-    is_association = attr_field.metadata['type'] == 'Association'
+    if namespace in BARE_TERM_PREFIXES:
+        name = attribute
+    else:
+        name = f'{get_attr_declaring_class(cim_class, attribute).__name__}.{attribute}'
+    is_association = attr_field.metadata['type'] == 'Association' or is_link_term(namespace, attribute)
 
     values = value if isinstance(value, list) else [value]
     properties = []
@@ -181,8 +214,11 @@ def diff_attributes(a:object, b:object) -> dict[str, tuple[Any, Any]]:
             differences[attribute] = (a_value, b_value)
     return differences
 
-def iter_properties(obj:object) -> Iterator[Property]:
-    """Yield every serializable Property of a CIM object."""
+def iter_properties(obj:object, attributes:tuple[str, ...] | None = None) -> Iterator[Property]:
+    """Yield every serializable Property of a CIM object, or those of the given attributes
+    (a part profile's; see serialization.profile_objects)."""
     cim_class = obj.__class__
-    for attribute in get_serialized_attributes(cim_class):
+    if attributes is None:
+        attributes = get_serialized_attributes(cim_class)
+    for attribute in attributes:
         yield from field_properties(cim_class, attribute, getattr(obj, attribute))

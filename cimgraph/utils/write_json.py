@@ -4,8 +4,11 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
-from cimgraph.core.serialization import object_to_json_ld, profile_namespaces
-from cimgraph.utils.model_header import model_header
+from cimprofiles.jsonld.build import profile_classes
+
+from cimgraph.core.serialization import object_to_json_ld, profile_namespaces, profile_objects
+from cimgraph.utils.dataset_header import (check_header_prefixes, dataset_header,
+                                           profile_context_and_units)
 
 if TYPE_CHECKING:
     from cimgraph.models.graph_model import GraphModel
@@ -13,41 +16,52 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 
-def _model_header_json_ld() -> list[dict]:
-    """Build the md:FullModel and cim:ModelAuthority header nodes."""
-    header = model_header()
-    full_model = {
-        '@id': 'urn:uuid:' + header['full_model_uuid'],
-        '@type': 'md:FullModel',
-        'md:Model.created': header['created'],
-    }
-    if header['model_name']:
-        full_model['md:Model.description'] = header['model_name']
-    full_model['md:Model.modelingAuthoritySet'] = header['authority']
-    model_authority = {
-        '@id': 'urn:uuid:' + header['authority_uuid'],
-        '@type': 'cim:ModelAuthority',
-        'cim:IdentifiedObject.name': header['authority'],
-    }
-    return [full_model, model_authority]
-
-
-def write_json_ld(network: GraphModel, filename: str, indent: int = 4) -> None:
+def write_json_ld(network: GraphModel, filename: str, indent: int = 4,
+                  convention: str | None = None, header: dict | None = None,
+                  contexts: list[str | dict] | None = None, write_identifier: bool | None = None,
+                  profile=None) -> None:
     """
-    Write the network graph to a JSON-LD file. The @context is the profile's namespaces
-    (profile_namespaces).
+    Write the network graph to a JSON-LD file in the ENTSO-E metadata layout: the
+    top-level map is the dcat:Dataset header (see dataset_header) and its @graph, a
+    named graph, holds the objects. As in the CGMES draft style, @context is the profile's
+    published context URL, references are "urn:uuid:..." strings, and numbers are strings
+    in the units of a units convention (see cimprofiles.jsonld), which the header's
+    dcat:distribution names in dct:conformsTo.
+
+    With a part of the network's merged profile as `profile` (cim18v17.connectivity_unbalanced),
+    only the triples of that part are written (see profile_objects), with the part's context
+    and units vocabulary, so the file conforms to that part alone.
 
     Args:
         network (GraphModel): The network graph to be written.
         filename: Output file path.
         indent: JSON indentation.
+        convention: Units convention name (e.g. 'si', 'distribution', 'cgmes'); default:
+            the profile's default convention.
+        header: Properties added to (or replacing) those of the dcat:Dataset header. With
+            dct:identifier, @id and dct:issued set, the output depends only on the graph, the
+            header and the model scope (dct:title, md:Model.modelingAuthoritySet, unless set).
+        contexts: Further contexts (URLs or inline maps) defining the header's other
+            prefixes, written after the profile's context.
+        write_identifier: None writes each object's identifier where the profile declares it
+            (CIM18's cim:Identity.identifier; dct:identifier on md:Model), True always, False never.
+        profile: The CIM profile to write the graph in (default: the network's): its profile
+            module, or a part of it, which writes only that part's triples.
     """
-    all_namespaces = profile_namespaces(network.graph)
-    nodes = _model_header_json_ld()
-    for cim_class in sorted(network.graph, key=lambda cls: cls.__name__):
-        for obj in sorted(network.graph[cim_class].values(), key=lambda obj: obj.uri()):
-            nodes.append(object_to_json_ld(obj, all_namespaces))
-        _log.info(f'wrote {len(network.graph[cim_class])} {cim_class.__name__} objects')
+    profile = profile or network.cim
+    written = profile_objects(network.graph, profile)
+    namespaces = profile_namespaces(network.graph if profile is None else profile_classes(profile))
+    profile_context, vocabularies, units = profile_context_and_units(profile, convention)
+    context = [profile_context, *(contexts or [])]
+    dataset = dataset_header(vocabularies, header)
+    check_header_prefixes(context, namespaces, dataset)
 
+    nodes = []
+    for cim_class, attributes, objects in written:
+        for obj in objects:
+            nodes.append(object_to_json_ld(obj, namespaces, units, write_identifier, attributes))
+        _log.info(f'wrote {len(objects)} {cim_class.__name__} objects')
+
+    document = {'@context': context[0] if len(context) == 1 else context, **dataset, '@graph': nodes}
     with open(filename, 'w', encoding='utf-8') as f:
-        json.dump({'@context': all_namespaces, '@graph': nodes}, f, indent=indent)
+        json.dump(document, f, indent=indent)

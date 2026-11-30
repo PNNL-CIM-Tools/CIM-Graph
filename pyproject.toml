@@ -1,6 +1,6 @@
 [project]
 name = "cim-graph"
-version = "0.6.0"
+version = "0.6.1"
 description = "Typed in-memory graphs of IEC CIM power system models, read from and written to CIM XML, JSON-LD, SPARQL and graph databases"
 authors = [
     {name = "A. Anderson", email = "19935503+AAndersn@users.noreply.github.com"},
@@ -12,7 +12,7 @@ license = "BSD-3-Clause"
 license-files = ["LICENSE"]
 keywords = ["cim", "power-systems", "graph", "knowledge-graph"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
@@ -25,7 +25,7 @@ classifiers = [
 
 dependencies = [
     # CIM profiles, Identity and units; versioned separately (pins loosen at 1.0)
-    "cim-profiles>=0.1.0a1,<0.2",
+    "cim-profiles>=0.2.0,<0.3",
     "defusedxml>=0.7.1",
 ]
 

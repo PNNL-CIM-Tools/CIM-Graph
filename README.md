@@ -41,9 +41,9 @@ Key features:
 
 ## Requirements
 
-CIM-Graph requires a python version >=3.10 and <4. No testing has been done with other versions.
+CIM-Graph requires Python 3.10 or newer, and is tested on Python 3.10 to 3.14.
 
-Support is currently offered for opening XML, JSON-LD, and CSV files
+Support is currently offered for opening CIM XML and JSON-LD files.
 
 Support is currently offered for GridAPPS-D, Blazegraph, Neo4J, GraphDB, and MySQL databases using the CIMTool SQL schema. More databases will be added in the future.
 
@@ -133,6 +133,34 @@ network = FeederModel(container=None, connection=file)
 utils.write_xml(network=network, filename='round_trip.xml')
 ```
 
+### Writing split exports, one file per part
+
+`write_xml`, `write_graph_xml` and `write_json_ld` take `profile=`, a part module of the
+network's merged profile, and write only the triples that part defines. Each file declares the
+part's namespaces and conforms to that part alone (JSON-LD: the part's `@context` and units
+vocabulary in `dct:conformsTo`):
+
+```python
+import importlib
+from cimgraph import utils
+from cimgraph.databases import XMLFile
+
+# network built with CIMG_CIM_PROFILE=cimprofiles.cim18.cim18v17
+for name in ['connectivity_unbalanced', 'electrical_unbalanced', 'location', 'asset']:
+    part = importlib.import_module(f'cimprofiles.cim18.cim18v17.{name}')
+    utils.write_xml(network, f'parts/{name}.xml', profile=part)
+    utils.write_json_ld(network, f'parts/{name}.jsonld', profile=part)
+
+# The part files read back together as the whole graph
+file = XMLFile(filename=[f'parts/{name}.xml' for name in ['connectivity_unbalanced', 'electrical_unbalanced']])
+```
+
+A part writes an attribute when one of its classes declares it, abstract classes included: the
+location part declares only `PowerSystemResource.Location`, and writes it for every line, load
+and switch that has one. It writes the objects of the classes it lists, and any other object with
+a value for one of its attributes; every object written keeps its `mRID`, `name` and
+`description`. Without `profile`, every class and attribute of the graph is written, as before.
+
 See the [cimprofiles README](https://github.com/PNNL-CIM-Tools/CIM-Profiles/blob/main/src/cimprofiles/README.md) for the full list of available profiles and sub-profiles.
 
 ## Environment Variables
@@ -151,9 +179,10 @@ __Optional__ (defaults are in [example.env](https://github.com/PNNL-CIM-Tools/CI
 |---|---|---|
 | `CIMG_NAMESPACE` | `http://iec.ch/TC57/CIM100#` | RDF namespace prefix for CIM classes |
 | `CIMG_IEC61970_552` | `552-NEW` | Identifier style for writing and querying. `552-NEW`: `rdf:about="urn:uuid:<uuid>"`, mRID `<uuid>`. `552-LEGACY`: `rdf:ID="_<uuid>"`, references `#_<uuid>`, mRID `_<uuid>`. `CGMES`: `rdf:ID="_<uuid>"`, references `#_<uuid>`, mRID `<uuid>`. A non-UUID mRID is always written as-is |
-| `CIMG_MODEL_AUTHORITY` | `https://github.com/PNNL-CIM-Tools/CIM-Graph` | Model authority URI (e.g. a utility's). `uuid5(NAMESPACE_URL, authority)` is the namespace of every UUID seeded from names or non-UUID mRIDs, and the identifier of the ModelAuthority written in exported file headers |
+| `CIMG_MODEL_AUTHORITY` | `https://github.com/PNNL-CIM-Tools/CIM-Graph` | Model authority URI (e.g. a utility's). `uuid5(NAMESPACE_URL, authority)` is the namespace of every UUID seeded from names or non-UUID mRIDs, and the identifier of the ModelAuthority written in exported CIM XML headers. JSON-LD writes it as `md:Model.modelingAuthoritySet` |
 | `CIMG_MODEL_NAME` | `''` | Stable model identifier within the authority (e.g. a feeder) mixed into seeded UUIDs |
 | `CIMG_VALIDATION_LOG_LEVEL` | `WARNING` | Log level for schema-mismatch warnings during XML parse |
+| `CIMG_ALLOW_REMOTE_CONTEXT` | `false` | Allow fetching JSON-LD contexts and unit vocabularies that are not in the cimprofiles offline cache (HTTPS only). When false, a JSON-LD file that names an uncached document fails to load |
 | `CIMG_URL` | Blazegraph default | Full database URL |
 | `CIMG_HOST` | `localhost` | Database host |
 | `CIMG_PORT` | `61613` | Database port |
@@ -281,15 +310,13 @@ pip install uv
 Clone the repository and install with UV:
 
 ```bash
-git clone https://github.com/PNNL-CIM-Tools/CIM-Profiles.git
 git clone https://github.com/PNNL-CIM-Tools/CIM-Graph.git
 cd CIM-Graph
 uv sync --all-extras
 ```
 
 This creates a virtual environment in `.venv/` with every database driver and the development
-tools (pytest, pre-commit). Until the 1.0 release, CIM-Graph is built against the CIM-Profiles
-checkout next to it.
+tools (pytest, pre-commit).
 
 Run the tests that need no database with `uv run pytest -m "not integration"`. Tests marked
 `integration` are skipped when their database is not running. To run them against Blazegraph,

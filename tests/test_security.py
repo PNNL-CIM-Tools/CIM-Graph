@@ -84,7 +84,7 @@ def _breaker_model(monkeypatch, name='B1'):
 def test_unknown_mrid_differences_are_not_applied_to_previous_object(monkeypatch):
     from uuid import uuid4
 
-    from cimgraph.models.incremental_builder import apply_incremental
+    from cimgraph.updaters.incremental_builder import apply_incremental
     network, breaker = _breaker_model(monkeypatch)
     message = _message(forward={
         breaker.uri(): {'IdentifiedObject.name': 'B2'},
@@ -96,7 +96,7 @@ def test_unknown_mrid_differences_are_not_applied_to_previous_object(monkeypatch
 
 
 def test_values_are_converted_and_bad_differences_rejected(monkeypatch):
-    from cimgraph.models.incremental_builder import apply_incremental
+    from cimgraph.updaters.incremental_builder import apply_incremental
     network, breaker = _breaker_model(monkeypatch)
     message = _message(forward={breaker.uri(): {'Switch.normalOpen': 'true'}})
     assert apply_incremental(network, message) == [breaker]
@@ -110,7 +110,7 @@ def test_values_are_converted_and_bad_differences_rejected(monkeypatch):
 
 
 def test_read_incremental_keeps_full_uuid(tmp_path):
-    from cimgraph.models.incremental_builder import read_incremental_xml
+    from cimgraph.updaters.incremental_builder import read_incremental_xml
     uri = '7ea8f6d8-0e1d-4c43-a3e4-2a0e0c0a000d'
     path = tmp_path / 'diff.xml'
     path.write_text(f'''<?xml version="1.0" encoding="utf-8"?>
@@ -131,14 +131,16 @@ def test_read_incremental_keeps_full_uuid(tmp_path):
 
 # 1.3 Path traversal in 557 metadata
 
-@pytest.mark.parametrize('access_url', ['../secret.xml', '..\\secret.xml', 'parts/../../secret.xml'])
+@pytest.mark.parametrize('access_url', ['../secret.xml', '..\\secret.xml', 'parts/../../secret.xml',
+                                        'file://../secret.xml', 'file:///../secret.xml'])
 def test_metadata_access_url_cannot_leave_metadata_dir(tmp_path, access_url):
     from cimgraph.databases.fileparsers.metadata import (Distribution, MetadataGraph,
                                                          resolve_part_paths)
     (tmp_path / 'secret.xml').write_text('<rdf:RDF/>')  # exists, so only containment can stop it
     package = tmp_path / 'package'
     package.mkdir()
-    meta = MetadataGraph(distributions=[Distribution(uuid='d1', access_url=access_url)])
+    meta = MetadataGraph(distributions=[Distribution(uuid='d1', access_url=access_url,
+                                                     media_type='application/rdf+xml')])
     with pytest.raises(ValueError, match='outside'):
         resolve_part_paths(meta, package)
 
@@ -214,8 +216,10 @@ def test_xml_reference_is_escaped_or_rejected():
 
     with pytest.raises(ValueError):
         reference('x"/><cim:Evil rdf:about="y')
-    assert 'rdf:resource="#http://example.com/a?b=1&amp;c=2"' in reference(
+    # An external IRI is written as it is; an identifier gets the 552 style's '#'
+    assert 'rdf:resource="http://example.com/a?b=1&amp;c=2"' in reference(
         'http://example.com/a?b=1&c=2')
+    assert 'rdf:resource="#_LINE_650632"' in reference('_LINE_650632')
 
 
 # 1.6 Enum lookup by an unchecked name from the data
@@ -314,3 +318,43 @@ def test_rdflib_connection_only_reads_local_files(filename, monkeypatch):
     with pytest.raises(FileNotFoundError):
         RDFlibConnection(filename=filename)
     get_cim_profile.cache_clear()
+
+
+# JSON-LD remote contexts and vocabularies are fetched only on opt-in
+
+def _jsonld_with_remote_context(tmp_path):
+    path = tmp_path / 'remote.jsonld'
+    path.write_text('{"@context": "https://gridappsd.org/context.jsonld", "@graph": []}', encoding='utf-8')
+    return str(path)
+
+
+def test_jsonld_remote_context_refused_by_default(tmp_path, monkeypatch):
+    from cimgraph.core import get_cim_profile
+    from cimgraph.databases import JSONLDFile
+    monkeypatch.setenv('CIMG_CIM_PROFILE', 'cimhub_2023')
+    monkeypatch.delenv('CIMG_ALLOW_REMOTE_CONTEXT', raising=False)
+    get_cim_profile.cache_clear()
+    with pytest.raises(LookupError, match='CIMG_ALLOW_REMOTE_CONTEXT'):
+        JSONLDFile(_jsonld_with_remote_context(tmp_path))
+    get_cim_profile.cache_clear()
+
+
+def test_jsonld_remote_context_fetched_when_allowed(tmp_path, monkeypatch):
+    import io
+    import urllib.request
+
+    from cimprofiles.jsonld.documents import load_document
+
+    from cimgraph.core import get_cim_profile
+    from cimgraph.databases import JSONLDFile
+    monkeypatch.setenv('CIMG_CIM_PROFILE', 'cimhub_2023')
+    monkeypatch.setenv('CIMG_ALLOW_REMOTE_CONTEXT', 'true')
+    get_cim_profile.cache_clear()
+    body = b'{"@context": {"ex": "https://gridappsd.org/ns#"}}'
+    monkeypatch.setattr(urllib.request, 'urlopen', lambda request, timeout: io.BytesIO(body))
+    load_document.cache_clear()
+    try:
+        assert JSONLDFile(_jsonld_with_remote_context(tmp_path)).namespaces['ex'] == 'https://gridappsd.org/ns#'
+    finally:
+        load_document.cache_clear()
+        get_cim_profile.cache_clear()

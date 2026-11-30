@@ -12,11 +12,15 @@ from types import ModuleType
 from uuid import UUID
 
 from cimprofiles.identity import as_uuid, normalize_identifier, read_identifier
+from cimprofiles.units import from_unit
+from pint.errors import DimensionalityError
 
 from cimgraph.core import (get_cim_profile, get_database, get_host, get_iec61970_301,
                            get_iec61970_552, get_namespace, get_password, get_port,
                            get_undefined_handling, get_url, get_use_units, get_username,
                            get_validation_log_level)
+from cimgraph.core.attribute_utils import is_bare_term
+from cimgraph.core.validation import is_external_iri
 
 _log = logging.getLogger(__name__)
 
@@ -162,7 +166,7 @@ class ConnectionInterface(ABC):
         # Every connection reads the CIMG_* environment variables as they are now
         for getter in (get_namespace, get_cim_profile, get_iec61970_552, get_validation_log_level,
                        get_use_units, get_url, get_host, get_port, get_username, get_password,
-                       get_database):
+                       get_database, get_undefined_handling):
             getter.cache_clear()
 
         self.cim_profile, self.cim = get_cim_profile()
@@ -170,6 +174,7 @@ class ConnectionInterface(ABC):
         self.iec61970_552 = get_iec61970_552()
         self.log_level = get_validation_log_level()
         self.use_units = get_use_units()
+        self.allow_undefined = get_undefined_handling()
 
     def check_attribute(self, cim_class:type, attribute:str) -> str:
         # Cache lookup — same (class, attribute) always gives same result
@@ -181,10 +186,20 @@ class ConnectionInterface(ABC):
         except KeyError:
             pass
 
-        attr_class = attribute.split('.')[0]
-        attr_link = attribute.split('.')[1]
         association = None
+        # With CIMG_ALLOW_UNDEFINED_ATTRIBUTES, a property missing from the profile is expected
+        log_level = logging.DEBUG if getattr(self, 'allow_undefined', False) else self.log_level
 
+        if '.' not in attribute:
+            # A bare term ('issued' of dct:issued; BARE_TERM_PREFIXES) is named without its class
+            if is_bare_term(cim_class, attribute):
+                association = attribute
+            else:
+                _log.log(log_level, f'{attribute} is not a bare vocabulary term of {cim_class.__name__}')
+            self._check_attribute_cache[cache_key] = association
+            return association
+
+        attr_class, _, attr_link = attribute.partition('.')
         if attr_link in cim_class.__dataclass_fields__:
             association = attr_link
         else:
@@ -192,7 +207,7 @@ class ConnectionInterface(ABC):
                 from_class = getattr(self.cim, attr_class)
 
                 if attr_link not in from_class.__dataclass_fields__:
-                    _log.log(self.log_level, f'Association {attr_link} missing from class {attr_class} in data profile')
+                    _log.log(log_level, f'Association {attr_link} missing from class {attr_class} in data profile')
 
                 else:
                     try:
@@ -201,11 +216,11 @@ class ConnectionInterface(ABC):
                         if reverse_assc in cim_class.__dataclass_fields__:
                             association = reverse_assc
                         else:
-                            _log.log(self.log_level,f'Association {reverse_assc} missing from class {cim_class.__name__} in data profile')
+                            _log.log(log_level,f'Association {reverse_assc} missing from class {cim_class.__name__} in data profile')
                     except:
-                        _log.log(self.log_level,f'Unable to find inverse of {attribute} for {cim_class.__name__}')
+                        _log.log(log_level,f'Unable to find inverse of {attribute} for {cim_class.__name__}')
             except:
-                _log.log(self.log_level,f'Unable to find {attribute} for {cim_class.__name__}')
+                _log.log(log_level,f'Unable to find {attribute} for {cim_class.__name__}')
 
         self._check_attribute_cache[cache_key] = association
         return association
@@ -218,9 +233,43 @@ class ConnectionInterface(ABC):
         """The profile enumeration member an IRI names (see enum_from_iri)."""
         return enum_from_iri(self.cim, iri, self.namespace)
 
+    def set_undefined_attribute(self, graph: Graph, cim_class: type, identifier: UUID | str,
+                                attribute: str, value: object) -> None:
+        """
+        With CIMG_ALLOW_UNDEFINED_ATTRIBUTES=true, sets a property the profile does not define
+        ('ACLineSegment.vendorRating') on the object as its text, so reading keeps it. It is not
+        typed (a reference or enumeration is its identifier text), a repeated property becomes a
+        list of texts, and the writers do not write it. Does nothing otherwise.
+        """
+        if not self.allow_undefined:
+            return
+        name = attribute.split('.')[-1]
+        if hasattr(cim_class, name):
+            # A method or an inherited name: never shadow it
+            _log.log(self.log_level, f'Undefined {attribute} would shadow '
+                     f'{cim_class.__name__}.{name}; not set')
+            return
+        obj = graph[cim_class][identifier]
+        text = str(value)
+        previous = obj.__dict__.get(name)
+        if previous is None:
+            setattr(obj, name, text)
+        elif isinstance(previous, list):
+            if text not in previous:
+                previous.append(text)
+        elif previous != text:
+            setattr(obj, name, [previous, text])
+
     def create_value(self, graph: dict[type, dict[str, object]],
                     cim_class: type, identifier: UUID | str, attribute: str,
-                    value: str, datatype_uri: str = None) -> bool|int|float|str|object:
+                    value: str, datatype_uri: str = None,
+                    input_unit: str = None) -> bool|int|float|str|object:
+        """
+        Set an attribute from its text. input_unit is the pint unit a number is written
+        in (e.g. 'kV' from a JSON-LD unit vocabulary); None means the CIMUnit class's own
+        unit (base SI). Unit values are CIMUnits with use_units, else floats in the
+        class's unit.
+        """
         association = self.check_attribute(cim_class, attribute)
         if association is not None and association != 'identifier':
             attribute_type = cim_class.__dataclass_fields__[association].type
@@ -251,19 +300,36 @@ class ConnectionInterface(ABC):
                 except:
                     _log.log(self.log_level, f'{value} for {cim_class.__name__}.{association} is not an integer')
                 setattr(graph[cim_class][identifier], association, value)
-            elif 'float' in attribute_type:
+            elif 'float' in attribute_type or self._get_unit_class_from_type(attribute_type) is not None:
+                # A unit-only type (e.g. Optional[ApparentPower]) holds a plain number
                 try:
                     value = float(value)
                 except:
                     _log.log(self.log_level, f'{value} for {cim_class.__name__}.{association} is not a float')
-                if self.use_units and isinstance(value, float):
-                    unit_class = self._get_unit_class_from_type(attribute_type)
-                    if unit_class is not None:
-                        value = unit_class(value)
+                unit_class = self._get_unit_class_from_type(attribute_type)
+                if unit_class is not None and isinstance(value, float):
+                    value = self._unit_value(unit_class, value, input_unit,
+                                             f'{cim_class.__name__}.{association}')
                 setattr(graph[cim_class][identifier], association, value)
             else:
                 setattr(graph[cim_class][identifier], association, value)
+        elif association is None:
+            self.set_undefined_attribute(graph, cim_class, identifier, attribute, value)
         return value
+
+    def _unit_value(self, unit_class: type, value: float, input_unit: str | None,
+                    name: str) -> float | object:
+        """A number written in input_unit, as a unit_class CIMUnit (use_units) or a float
+        in the class's unit. A unit of the wrong dimension (a profile and vocabulary that
+        disagree) raises."""
+        if input_unit is None:
+            return unit_class(value) if self.use_units else value  # already in the class's unit
+        try:
+            unit_value = from_unit(unit_class, value, input_unit)
+        except DimensionalityError as error:
+            raise ValueError(f'{name}: the file unit {input_unit!r} is not a unit of '
+                             f'{unit_class.__name__} ({error})') from None
+        return unit_value if self.use_units else float(unit_value)
 
     def _create_unit_from_datatype(self, datatype_uri: str, attribute_type: str,
                                    value: str) -> object | None:
@@ -330,6 +396,25 @@ class ConnectionInterface(ABC):
         return result
 
 
+    def set_external_reference(self, graph: Graph, cim_class: type, identifier: UUID,
+                               association: str, iri: str) -> bool:
+        """
+        Keep a reference that names no object as its IRI text, and return True, if it is an
+        external IRI (is_external_iri: a licence, a process, a profile), which no object can
+        be. The writers write it back as it is. Any other unresolved reference (a UUID of an
+        object in another file) returns False and is not kept.
+        """
+        if not is_external_iri(iri):
+            return False
+        obj = graph[cim_class][identifier]
+        current = getattr(obj, association)
+        if isinstance(current, list):
+            if iri not in current:
+                current.append(iri)
+        else:
+            setattr(obj, association, iri)
+        return True
+
     def create_edge(self, graph: dict[type, dict[str, object]],
                     cim_class: type, identifier: UUID | str, attribute: str,
                     edge_class: type, edge_mRID: str | UUID) -> object:
@@ -361,6 +446,8 @@ class ConnectionInterface(ABC):
                     setattr(graph[cim_class][identifier], association, edge_object)
             else:
                 _log.warning(f'{cim_class.__name__} does not have attribute {association}')
+        else:
+            self.set_undefined_attribute(graph, cim_class, identifier, attribute, edge_mRID)
         return edge_object
 
     def create_reference(self, graph: Graph, cim_class: type, identifier: UUID,
@@ -374,6 +461,7 @@ class ConnectionInterface(ABC):
         """
         association = self.check_attribute(cim_class, attribute)
         if association is None:
+            self.set_undefined_attribute(graph, cim_class, identifier, attribute, edge_id)
             return None
         edge_identifier = read_identifier(edge_class.__name__, edge_id)
         reference = graph.get(edge_class, {}).get(edge_identifier)

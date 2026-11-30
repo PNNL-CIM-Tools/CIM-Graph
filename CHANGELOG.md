@@ -1,6 +1,300 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.1 (2026-11-29)
+
+Requires `cim-profiles>=0.2.0,<0.3` (was `>=0.1.0a1,<0.2`), which ships the JSON-LD contexts
+and unit vocabularies (`cimprofiles.jsonld`) with an offline cache of them, and re-parents the
+cim18v17 metadata classes under `md:Model` (`md:FullModel` is the parent of `gad:GridAssembly`;
+`gad:GridDataset` and `GridModel.ModelAuthority` are gone).
+
+### JSON-LD in the CGMES draft style, with QUDT units (#225)
+
+- `write_json_ld` writes the profile's published `@context` URL (e.g.
+  `https://pnnl-cim-tools.github.io/CIM-Profiles/cimhub_2023/0.2.0/context.jsonld`, versioned by
+  the stable cim-profiles release as CGMES versions its IRIs; `cgmes_3_0_0` uses the Inst4CIM CGMES
+  context) instead of an inline prefix map. A runtime-merged profile gets an
+  inline context built from its classes.
+- **Breaking:** references are written as `"urn:uuid:..."` strings, not `{"@id": ...}` objects
+  (the context types them `@id`), and the header is a `dcat:Dataset` instead of `md:FullModel`
+  and `cim:ModelAuthority` (which no profile defines), in the ENTSO-E metadata layout: the
+  top-level map is the dataset (typed `dcat:Dataset` and `rdfg:Graph`, as Nordic44 and KGraphPy
+  expect) and `@graph` its named graph. It carries `dct:identifier`, `dct:issued` (UTC, ending
+  with `Z`), the model authority as `md:Model.modelingAuthoritySet` and the model name as
+  `dct:title`.
+- `write_json_ld(..., header={...}, contexts=[...])`: a publisher adds header properties or
+  replaces ours (e.g. a stable `@id`/`dct:identifier` and `dct:issued`, so identical exports are
+  identical files; `dcat:isVersionOf`, the model series IRI; extension terms and blank nodes).
+  `contexts` are written after the profile's context and define the header's other prefixes; an
+  undefined header prefix fails. `header` may not set `dcat:distribution`, and a `dct:issued`
+  that is not a UTC date-time ending in `Z` or a `dcat:isVersionOf` that is not an absolute IRI
+  raises `ValueError`.
+- Numbers are written in the units of a units convention, named in the header's
+  `dct:conformsTo` and in that of its `dcat:distribution` (the Dataset's own survives tools
+  such as KGraphPy that drop the distribution). `write_json_ld(..., convention='distribution')`
+  writes kW/kVAr/kVA, line constants per km (ohm/km, uS/km) and wire sizes in mm. The default is
+  the profile's default convention (base SI; MW/kV/km for `cgmes_3_0_0`). A number kept in its
+  own unit is written exactly, as in CIM XML; a converted one to 15 significant digits.
+- **Breaking:** the identifier property follows the profile, in RDF/XML and JSON-LD alike
+  (JSON-LD wrote none before). `write_identifier=None`, the new default of `write_xml`,
+  `write_graph_xml`, `write_json_ld`, `object_to_xml` and `object_to_json_ld`, writes it where
+  the profile declares `identifier` in a namespace: `cim:Identity.identifier` for CIM18
+  (its generated `class Identity(Identity)`), `dct:identifier` on `md:Model` and its
+  children. CIM16, CIM17 and CGMES profiles declare none, so their files no longer carry
+  `cim:Identity.identifier`; `write_identifier=True` writes it as before, and `False` never.
+- `JSONLDFile` reads these files and Nordic44-style ones (the header a node in `@graph`): a URL
+  `@context`, `"urn:uuid:..."` string references (`{"@id": ...}` objects still read), and
+  numbers in the units of the vocabularies the header's distribution names, or, for CGMES files,
+  the cached vocabularies among the Dataset's own `dct:conformsTo` (other IRIs there are
+  profiles, not units). A file naming none is read with the profile's default convention. Files
+  loaded together must agree on units. Each file's header is read into
+  `JSONLDFile.model_headers`, and its authority (`md:Model.modelingAuthoritySet`) sets the
+  model scope, as `md:FullModel` does for `XMLFile`. Its `dct:title` is the file name (under the
+  ENTSO-E rules), read as `ModelHeader.description`; the model name stays as it is
+  (`ModelHeader.model_name` is None), so every part of a model seeds UUIDs alike. `dcat:isVersionOf`
+  names a model series, so it is taken as the authority, as CGMES files (Nordic44) carry it,
+  only with `CIMG_AUTHORITY_FROM_IS_VERSION_OF=true`; a header without an authority leaves the
+  model scope as it is, with a warning.
+- The cimprofiles contexts type the header as the Inst4CIM CGMES context does
+  (`dct:conformsTo`, `dcat:isVersionOf` as IRIs; `dct:issued` as `xsd:dateTime`), matching
+  what DCAT tools such as statnett's KGraphPy expect.
+- Contexts and vocabularies that are not in the cimprofiles cache are fetched only with
+  `CIMG_ALLOW_REMOTE_CONTEXT=true`; otherwise reading the file fails and names the URL.
+
+### CIM XML
+
+- The CIM XML writer no longer adds an invalid `rdf:datatype="…UnitSymbol.*"` to unit values
+  (#224). CIM XML values are plain base SI numbers.
+- `write_xml(..., header={...}, contexts=[...])` writes the `dcat:Dataset` header of the
+  ENTSO-E metadata layout in place of `md:FullModel` and `cim:ModelAuthority`: the same
+  properties `write_json_ld` writes, with the same `header` and `contexts` rules, as RDF/XML
+  (not typed `rdfg:Graph`). Its `dct:conformsTo` names the profile's `si` units vocabulary.
+  Values the contexts type `@id`, and `{"@id": ...}` objects, are written as `rdf:resource`;
+  `{"@value": ..., "@language": ...}` objects with `xml:lang`; others as literals with the
+  context's datatype. With `@id`, `dct:identifier` and `dct:issued` set, the file depends only on
+  the graph, the header and the model scope (`dct:title` and `md:Model.modelingAuthoritySet`,
+  which the header may set), in XML and JSON-LD. `header={}` writes the default dataset
+  header; `header` with `write_model_header=False` raises `ValueError`. `write_graph_xml` takes
+  the same arguments plus `profile` (default: the active profile).
+- `XMLFile` reads a `dcat:Dataset` header into `model_headers` (`dct:issued`, `dct:title`, and
+  the authority from `md:Model.modelingAuthoritySet`; `dcat:isVersionOf` only as JSONLDFile
+  does) and sets the model authority from it, keeping the model name, as JSONLDFile does. A `dcat:Dataset` element with
+  another `rdf:type` (`gad:GridAssembly`) is still the header. DCAT and Dublin Core elements in a part file are
+  skipped as header, not read as CIM objects.
+- `XMLFile(filename, convention='cgmes')` reads numbers in a units convention the profile
+  publishes, as `JSONLDFile` does from its header: in CGMES instance data,
+  `BaseVoltage.nominalVoltage` 132 is 132 kV and `Conductor.length` is in km. Without a
+  convention, numbers are read in base SI, as before. A convention the profile does not publish
+  raises `ValueError`. `cimgraph.core.conventions` holds the convention lookup the readers and
+  writers share.
+- `write_xml` and `write_graph_xml` declare only the namespaces a file uses: `rdf` and the
+  prefix of each element written, header included. A cim18v17 file no longer declares `eumd`,
+  `eu` or `prov` when it writes none of their terms; the ENTSO-E header validator rejects a
+  declared `eumd`. The triples written are unchanged. `serialization.used_namespaces(namespaces,
+  xml)` gives the declarations for RDF/XML text.
+
+### Per-profile exports: one file per part (#239)
+
+- `write_xml`, `write_graph_xml` and `write_json_ld` take `profile=`, a part module of the
+  graph's merged profile (e.g. `cimprofiles.cim18.cim18v17.connectivity_unbalanced`), and write
+  only that part's triples, so a merged-profile graph exports as `connectivity_unbalanced.xml`,
+  `electrical_unbalanced.xml`, … Without `profile` (or with the merged profile itself) the output
+  is unchanged.
+- An attribute is written when the part has a class named after the attribute's declaring
+  class with that field. Abstract parents count: the location part declares only
+  `PowerSystemResource.Location` and writes it for every equipment class; connectivity writes
+  `Conductor.length` of an `ACLineSegment`. `IdentifiedObject.mRID`, `name` and `description`
+  are written for every written object, even by parts whose `IdentifiedObject` declares none.
+- An object is written when the part lists its class (`__all__`), or when it has a value for
+  one of the part's attributes (an `ACLineSegment` with a `Location`, in the location file).
+- Each file conforms to its part alone: its namespaces are the part's (XML declares those it
+  uses), and JSON-LD writes the
+  part's `@context` and `si` units vocabulary in `dct:conformsTo`, as does the XML
+  `dcat:Dataset` header (`header=`).
+- The part files read back together as one graph: `XMLFile([...])`, `JSONLDFile([...])`.
+- `serialization.profile_objects(graph, profile)` returns the `(class, attributes, objects)` a
+  profile writes; `object_to_xml`, `object_to_json_ld` and `iter_properties` take the
+  `attributes` to write (default: all serialized).
+
+### Package metadata: frame and boundary datasets
+
+- `XMLFile(metadata=...)` and `parse_metadata` read the DCAT layout of the ENTSO-E Metadata for
+  Dataset and Distribution Specification (v2.4.0): a `dcat:Catalog` of `dcat:Dataset`s typed with
+  the cim18v17 metadata classes (`cim:FrameModel`, `cim:BoundaryModel`, `cim:GridAssembly`, ...),
+  their `dcat:Distribution` files (`dcat:accessURL`, `dcat:mediaType`, an `spdx:Checksum` node,
+  `dcterms:conformsTo`), and the `cim:Frame` and `cim:Boundary` resources. The earlier 557
+  sketch (`dcat:Distribution.accessURL`, ...) still reads.
+- `MetadataGraph` gains `catalog_uuid` and `grid_resources` (`GridResource`: `cim_class` and
+  `cim_properties` such as `Frame.connectsTo`, `Boundary.separates`).
+- **Breaking:** `MetadataGraph.datasets` holds `Dataset` objects (`types`, `identifier`, `title`,
+  `issued`, `version`, `spatial`, `requires`, `distributions`, and `cim_properties` such as
+  `FrameModel.perimeter`) instead of dicts. `Distribution.byte_size` is an `int`, and
+  `Distribution.checksum_algorithm` is new. A dataset's `dcat:distribution` sets its files'
+  `dataset_uuid`.
+- **Breaking:** `resolve_part_paths` loads only RDF/XML distributions (`dcat:mediaType`
+  `application/rdf+xml`, as text or an IANA IRI); JSON-LD, `.cimtbl` and distributions without
+  a media type are skipped. `file://` access URLs are package paths
+  (`file://BoundaryData/EQBD.xml` is `BoundaryData/EQBD.xml` beside the metadata file), and a
+  file listed twice loads once. An RDF/XML distribution without an `accessURL`, or metadata with
+  no local RDF/XML file, raises `ValueError`; it used to be skipped with a warning, which could
+  load an empty graph.
+
+### Header vocabulary terms and «compound» fields
+
+- A field in a header vocabulary (Dublin Core, DCAT, ADMS, PROV and ENTSO-E's
+  `https://cim4.eu/ns/Metadata-European#`; `BARE_TERM_PREFIXES` in `cimgraph.core.attribute_utils`,
+  which replaces `W3C_PREFIXES`) is written by its bare name, with the `dct:`, `dcat:`,
+  `adms:`, `prov:` and `eumd:` prefixes, in RDF/XML, JSON-LD and SPARQL: `dct:issued`,
+  `dcat:version`, `adms:versionNotes` on the cim18v17 `md:Model` children
+  (`FrameModel`, `GridAssembly`, ...), and `dcat:startDate`/`dcat:endDate` on `dct:PeriodOfTime`.
+  IEC 61970-552's `md:` terms (`md:Model.modelingAuthoritySet`), CIM and extension properties
+  stay `Class.property`. Before, these came out as `dcterms:GridDataset.issued` or
+  `adms:Model.versionNotes`, which are not terms of those vocabularies. `XMLFile` and
+  `JSONLDFile` read the bare names back to the field, on any subclass that has it, and
+  `RDFlibConnection` takes a predicate's local name after a `/` as well as a `#`.
+  `is_w3c_term` is now `is_bare_term`.
+- A bare term whose field is a literal but which cimprofiles' `HEADER_TERMS` types as `@id`
+  (`prov:atLocation`, an anyURI) is written as a link (`rdf:resource`, a SPARQL IRI), as the
+  JSON-LD contexts state it; one typed as a date gets its `rdf:datatype`, as `dct:issued` does.
+- The RDF/XML writer writes the identifier of an object whose profile puts it in Dublin Core
+  (`md:Model` and its children) as `dct:identifier`, not `cim:Identity.identifier`.
+- A reference to a resource outside the model, an absolute IRI that is not a UUID (a
+  `dct:license`, a `dct:conformsTo` profile), is kept as its IRI text when read by
+  `XMLFile` or `JSONLDFile`, and written back as it is. The RDF/XML and SPARQL writers used to
+  prefix such a string with `urn:uuid:` or `#`. Other unresolved references are dropped with a
+  log message, as before.
+- In RDF/XML, and in SPARQL triples, `dct:issued` is typed `xsd:dateTime` and
+  `dcat:startDate`/`dcat:endDate` are typed `xsd:dateTimeStamp`, as the JSON-LD contexts type
+  them, so both formats give the same triples.
+- A «compound» field (`dct:temporal`, `CatalogAssetType.quantity`) is a reference to its own resource
+  with a `urn:uuid` IRI, not a nested blank node. Add the compound object to the graph to
+  write it.
+- A top-level header-like element or node (`dct:`, `dcat:`, `FullModel`, `ModelAuthority`) whose
+  class the profile declares in that namespace (`dct:PeriodOfTime`, `dct:Standard`, the cim18v17
+  `gad:ModelAuthority` of a Grid Kitchen `assembly.xml`) is read as an object, not as file
+  header, so `Frame.ModelAuthority` resolves. Such a `ModelAuthority` no longer sets the
+  file's model authority either. `md:FullModel` and `dcat:Dataset` are always the header,
+  although the cim18v17 metadata profile declares both: a part file's body never holds one
+  (`gad:GridAssembly`, a `FullModel`, has its own type), so `write_xml`'s default `md:FullModel`
+  header is not read back as an object.
+- An association whose `inverse` is `''` no longer tries to set an inverse when it is read.
+
+### `cimgraph.updaters`: incrementals and measurement streams
+
+- `incremental_builder` and `incremental_json` moved from `cimgraph.models` to the new
+  `cimgraph.updaters`, so `cimgraph.models` holds only `GraphModel` and its subclasses, and
+  what changes a model lives in `updaters`. The old import paths still work for this release,
+  with a `DeprecationWarning`, and are removed in the next one.
+- `incremental_builder` has an `__all__`: its own constants and functions. A star import of it
+  no longer also binds the names it imports (`validate_attr_datatype`, `defaultdict`, ...);
+  import those from their own modules. `GraphModel` imports the names it uses explicitly.
+- New `updaters.measurement_json`: `write_measurement_stream(values, *, source=None,
+  timestamp=None)` builds a measurement stream message from `AnalogValue` and `DiscreteValue`
+  objects, in the CIM4NoUtility payload shape (each `Analog`/`Discrete` with its values,
+  `timeStamp`, `sensorAccuracy`, `MeasurementValueSource`, and the `unitMultiplier`/`unitSymbol`
+  enumeration IRIs). A `CIMUnit` value is converted to its Analog's unit with `.to()`.
+  `read_measurement_stream(message)` gives the readings keyed by measurement identifier, with
+  references as identifiers and values as given. The payload calls the key `mRID`, as
+  CIM4NoUtility does, but writes `uri()` in it. Both raise rather than write or read an empty
+  message; a value without a measurement, value or `timeStamp` is a `ValueError`.
+- New `updaters.measurement_updater`: `apply_measurements(model, readings)` writes each
+  measurement's latest value to the field CIMHub's getters read, and to its state variable:
+  - `PhaseVoltage`/`Angle` go to the node's `SvVoltage`, reached through
+    `Terminal.TopologicalNode`;
+  - `ThreePhaseActivePower`/`ThreePhaseReactivePower` go to a `RotatingMachine`'s,
+    `PowerElectronicsConnection`'s or `EnergyConsumer`'s own `p`/`q`, and to the
+    measurement terminal's `SvPowerFlow`. A line or transformer terminal gets the
+    `SvPowerFlow` only;
+  - `TapPosition` goes to `TapChanger.step` and `SvTapStep.position`;
+  - `SwitchPosition` goes to `Switch.open` and `SvSwitch.open`, where 1 is open and 0 is
+    closed.
+  - `StateOfCharge`, a fraction from 0 to 1, goes to `BatteryUnit.storedE` as that
+    fraction of `ratedE`. It is the one derived value, and the relation is an assumption.
+    A battery with no positive `ratedE` raises.
+
+  Each owner keeps one balanced state variable, created when it has none. SvStatus and
+  SvInjection are not written, because no measurement type gives them.
+
+  Values are converted from the measurement's unit by the target's `CIMUnit` class. It writes
+  through `modify`/`create`, so `model.incrementals` records the change. As `apply_incremental`
+  does, it checks every reading before applying any, and raises `ValueError` with the model
+  unchanged for:
+  - an unknown measurement;
+  - a stream attribute that is not the model's;
+  - a target that does not resolve;
+  - a value that does not fit;
+  - measurements that set one attribute to different values. Measurements whose values agree
+    set it once, e.g. the voltage sensors of busbar sections that closed switches join into
+    one TopologicalNode.
+
+### Undefined attributes
+
+- `CIMG_ALLOW_UNDEFINED_ATTRIBUTES=true` keeps a property the profile does not define (e.g.
+  `ACLineSegment.vendorRating`) on the object as text, `line.vendorRating == '42.5'`, instead of
+  logging and dropping it. Every reader does this. The value is not typed: a reference or
+  enumeration is its identifier text, and a repeated property is a list of texts. `pprint` and
+  `to_dict` show it; `write_xml` and `write_json_ld` do not write it. The variable existed but
+  had no effect.
+
+### Profiles outside `cimprofiles`
+
+- `CIMG_CIM_PROFILE` accepts any importable module path (e.g. `my_package.my_profile`), so a
+  custom profile no longer has to live in `cimprofiles`. Short names still resolve through
+  `cimprofiles.PROFILE_PACKAGES`, and a name that is neither raises the `ValueError` listing the
+  known profiles.
+
+### Fixes
+
+- The readers read plain numbers for unit-only types (e.g. cim18v17 `Optional[ApparentPower]`),
+  which were previously kept as strings.
+- `NodeBreakerModel(distributed=True)` and `BusBranchModel(distributed=True)` raise
+  `NotImplementedError`. They were stubs that built an empty or partial graph without saying so.
+- Mermaid diagrams (`cimgraph.utils.mermaid`):
+  - a `get_mermaid_path` path ending in `.name` no longer shows the name twice, and one ending in
+    a unit value (e.g. `BaseVoltage.nominalVoltage`) is no longer dropped;
+  - unit values are written in fixed point (`1155000 watt`, not `1.155e+06 watt`), and values
+    below 1 keep 4 significant digits;
+  - `get_mermaid(..., layout=...)` sets the layout engine; it was ignored;
+  - long class names wrap at a word boundary (`LoadResponse` / `Characteristic`).
+- `utils.get_all_data` fetches a class again when new objects of it are found, so objects reached
+  late (e.g. Locations, other Feeders) get their attributes.
+- `XMLFile` and `JSONLDFile`:
+  - `get_object` matches the identifier exactly, in any form (`urn:uuid:`, `#_`, `_` or bare,
+    UUIDs in any case), and searches every loaded file. It was a case-sensitive substring match
+    on the first file, so a partial identifier that used to match now returns `None`.
+  - The container is the object in the graph, so `network.container` has its attributes.
+  - `create_distributed_graph` raises `NotImplementedError`; it logged an error and returned
+    nothing.
+  - `XMLFile.get_from_triple` returns `[]` for a predicate the file does not write, so a
+    distributed `FeederModel` on a file without a `FeederArea` raises its "No FeederArea
+    defined" `ValueError` instead of an `AttributeError`.
+- `RDFlibConnection` reads `552-LEGACY` and `CGMES` (`rdf:ID="_<uuid>"`) files. They were
+  parsed against the file's URI, so a model read from one held only its container.
+- `MySQLConnection` matches mRIDs stored with or without the leading `_` in every
+  `CIMG_IEC61970_552` style. With the default `552-NEW`, a model from a CIMTool database
+  (e.g. `tier5_ieee13`) came back empty.
+- `Neo4jConnection.get_from_triple` no longer logs a server warning on every call, and returns
+  `[]` for a predicate with no value instead of raising `TypeError`.
+- `GridappsdConnection` no longer reads `CIMG_URL` (unused) or warns when it is unset, and
+  `disconnect()` is safe to call when not connected.
+- Distributed models (#232):
+  - A `DistributedArea` takes its system bases from its own graph once it is loaded, at the end of
+    `build_from_area()` and `build_from_topo_message()`. Before, it set them before loading, so
+    every area got the default 100 MVA even when it held a `BasePower`; until it is built, its
+    `base_power` and `base_frequency` are now `None`.
+  - A distributed `FeederModel` queries each FeederArea's and SwitchArea's edges once; they were
+    fetched twice.
+- `NodeBreakerModel` and `DistributedArea` graphs return `{}` for a class they have no objects of,
+  as `FeederModel` and `BusBranchModel` do; `network.graph[cim.X]` raised `KeyError`.
+
+### Documentation
+
+- The documentation notebooks are rewritten for 0.6: `cimprofiles` imports, the driver extras,
+  and outputs re-run against the current code, offline where possible. New pages cover the JSON-LD
+  and RDFLib readers, the file writers, Mermaid diagrams and distributed areas.
+- Links between notebook pages and to their images work on the built site
+  (`markdown_cell_processor: mkdocs`).
+
+## 0.6.0 (2026-11-09)
 
 ### Profiles moved to `cimprofiles`
 
@@ -124,7 +418,7 @@ All of these change UUIDs or comparisons that existing code may rely on:
   | `CGMES` | `rdf:ID="_<uuid>"` | `#_<uuid>` | `<uuid>` |
 
   A non-UUID mRID is written as-is. The same rule builds the IRIs in SPARQL and Cypher queries
-  and the MySQL `mRID` keys. Fixes: 552-NEW no longer writes `urn:uuid:_…` for objects read from
+  (MySQL lookups match either form; see 0.6.1). Fixes: 552-NEW no longer writes `urn:uuid:_…` for objects read from
   legacy files, `cim:Identity.identifier` never carries an underscore, and legacy/CGMES file
   headers (`md:FullModel`, `cim:ModelAuthority`) get valid `rdf:ID`s.
 - **`Identity.uri()` returns the bare UUID** (no underscore), uppercase if it was read uppercase
