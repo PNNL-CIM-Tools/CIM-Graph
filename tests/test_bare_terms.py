@@ -8,7 +8,6 @@ from collections import defaultdict
 from types import SimpleNamespace
 
 import pytest
-from cimprofiles.jsonld.build import HEADER_TERMS
 
 from cimgraph.core import get_cim_profile
 from cimgraph.core.serialization import object_to_json_ld, profile_namespaces
@@ -19,9 +18,6 @@ from cimgraph.utils.write_xml import write_graph_xml
 
 PROFILE = 'cimprofiles.cim18.cim18v17.metadata'
 cim = pytest.importorskip(PROFILE)
-pytestmark = pytest.mark.skipif(
-    'versionNotes' not in getattr(getattr(cim, 'Model', None), '__dataclass_fields__', {}),
-    reason='cim-profiles has no adms:versionNotes on md:Model yet (0.2.0a11 has)')
 
 LICENSE = 'https://creativecommons.org/licenses/by/4.0/'
 EQUIPMENT_PROFILE = 'http://iec.ch/TC57/ns/CIM/CoreEquipment-EU/3.0'
@@ -103,12 +99,9 @@ def test_json_ld_writes_and_reads_bare_header_terms(assembly, tmp_path):
     _assert_read_back(assembly, JSONLDFile(str(filename)).create_new_graph(container=None))
 
 
-def test_header_terms_type_literal_fields(assembly, tmp_path, monkeypatch):
+def test_header_terms_type_literal_fields(assembly, tmp_path):
     """A literal field the header terms type as a link (prov:atLocation, an anyURI) or a date is
     written so that RDF/XML states what the JSON-LD context says, and reads back as its text."""
-    # cim-profiles 0.2.0a11 has no prov: header terms; drop this once the pin includes them
-    for term, coercion in (('prov:atLocation', '@id'), ('prov:generatedAtTime', 'xsd:dateTime')):
-        monkeypatch.setitem(HEADER_TERMS, term, {'@type': coercion})
     assembly.area.atLocation = 'https://example.org/site'
     assembly.area.generatedAtTime = '2026-11-19T17:00:00Z'
 

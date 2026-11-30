@@ -93,16 +93,6 @@ def test_a_part_writes_the_naming_of_what_it_lists(network, tmp_path):
         assert f'<cim:IdentifiedObject.{tag}>{value}</cim:IdentifiedObject.{tag}>' in element
 
 
-def _has_published_documents(part) -> bool:
-    try:
-        profile_jsonld(part.__name__)
-    except KeyError:
-        return False
-    return True
-
-
-@pytest.mark.skipif(not _has_published_documents(connectivity),
-                    reason='cim-profiles profile_jsonld does not resolve part packages yet')
 def test_a_part_file_conforms_to_its_part(network, tmp_path):
     filename = tmp_path / 'connectivity.jsonld'
     write_json_ld(network, str(filename), profile=connectivity)

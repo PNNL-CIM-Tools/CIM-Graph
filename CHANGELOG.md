@@ -1,11 +1,10 @@
 # Changelog
 
-## 0.6.1 (unreleased)
+## 0.6.1 (2026-11-29)
 
-Requires `cim-profiles>=0.2.0a11,<0.3` (was `>=0.1.0a1,<0.2`), which ships the JSON-LD contexts
-and unit vocabularies (`cimprofiles.jsonld`) with an offline cache of them, adds the
-`cim18v17_distribution` and `cim18v17_transmission` profiles, and re-parents the cim18v17
-metadata classes under `md:Model` (`md:FullModel` is the parent of `gad:GridAssembly`;
+Requires `cim-profiles>=0.2.0,<0.3` (was `>=0.1.0a1,<0.2`), which ships the JSON-LD contexts
+and unit vocabularies (`cimprofiles.jsonld`) with an offline cache of them, and re-parents the
+cim18v17 metadata classes under `md:Model` (`md:FullModel` is the parent of `gad:GridAssembly`;
 `gad:GridDataset` and `GridModel.ModelAuthority` are gone).
 
 ### JSON-LD in the CGMES draft style, with QUDT units (#225)
@@ -110,8 +109,7 @@ metadata classes under `md:Model` (`md:FullModel` is the parent of `gad:GridAsse
 - Each file conforms to its part alone: its namespaces are the part's (XML declares those it
   uses), and JSON-LD writes the
   part's `@context` and `si` units vocabulary in `dct:conformsTo`, as does the XML
-  `dcat:Dataset` header (`header=`). JSON-LD part files need a cim-profiles release whose
-  `profile_jsonld` resolves part packages; with a11 they raise `KeyError`.
+  `dcat:Dataset` header (`header=`).
 - The part files read back together as one graph: `XMLFile([...])`, `JSONLDFile([...])`.
 - `serialization.profile_objects(graph, profile)` returns the `(class, attributes, objects)` a
   profile writes; `object_to_xml`, `object_to_json_ld` and `iter_properties` take the
