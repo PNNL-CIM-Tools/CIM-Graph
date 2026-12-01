@@ -8,7 +8,7 @@ nbconvert>=7.14.0
 jupyter>=1.0.0
 
 # For mermaid diagram rendering
-pymdown-extensions>=10.7
+pymdown-extensions>=12.3
 
 # Additional dependencies for notebook execution (if needed)
 ipykernel>=6.29.0
