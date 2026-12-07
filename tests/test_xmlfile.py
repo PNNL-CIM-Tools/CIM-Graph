@@ -338,7 +338,8 @@ class TestXMLFile(unittest.TestCase):
 
     def test_dataset_header_output_depends_only_on_graph_and_header(self):
         """With @id, dct:identifier and dct:issued set, writing again, at another time and in
-        another model scope, gives the same bytes, in XML and JSON-LD."""
+        another model scope, gives the same bytes, in XML and JSON-LD. That holds for a scope
+        with no model name too: the header's dct:title keeps one place either way."""
         self._use_model_scope(PNNL, 'ieee13')
         network = self._ieee13()
         header = {'@id': 'urn:uuid:5a0c3a4e-0000-5000-8000-000000000001',
@@ -353,15 +354,17 @@ class TestXMLFile(unittest.TestCase):
         extension = {'adms': 'http://www.w3.org/ns/adms#', 'prov': 'http://www.w3.org/ns/prov#'}
         with tempfile.TemporaryDirectory() as tmp_dir:
             texts = {}
-            for scope in ((PNNL, 'ieee13'), ('https://someone.else', 'other')):
+            for number, scope in enumerate(((PNNL, 'ieee13'), ('https://someone.else', 'other'),
+                                            ('https://someone.else', ''))):
                 self._use_model_scope(*scope)
                 for suffix, write in (('xml', write_xml), ('jsonld', write_json_ld)):
-                    path = os.path.join(tmp_dir, f'{scope[1]}.{suffix}')
+                    path = os.path.join(tmp_dir, f'{number}.{suffix}')
                     write(network, path, header=header, contexts=[extension])
                     with open(path, 'rb') as f:
                         texts.setdefault(suffix, []).append(f.read())
-        for suffix, (first, second) in texts.items():
-            self.assertEqual(first, second, suffix)
+        for suffix, (first, *others) in texts.items():
+            for other in others:
+                self.assertEqual(first, other, suffix)
 
         xml_text = texts['xml'][0].decode()
         self.assertIn('<dct:description xml:lang="en">Reference data</dct:description>', xml_text)
