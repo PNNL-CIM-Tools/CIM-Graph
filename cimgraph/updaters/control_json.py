@@ -39,12 +39,7 @@ import math
 
 from cimprofiles.units import CIMUnit
 
-from cimgraph.updaters.measurement_json import (
-    _entry,
-    _list,
-    _measurement_unit,
-    _required,
-)
+from cimgraph.updaters.measurement_json import _entry, _list, _measurement_unit, _required
 
 __all__ = [
     'read_control_stream',
