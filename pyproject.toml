@@ -27,6 +27,7 @@ dependencies = [
     # CIM profiles, Identity and units; versioned separately (pins loosen at 1.0)
     "cim-profiles>=0.2.0,<0.3",
     "defusedxml>=0.7.1",
+    "mermaid-python>=0.1",
 ]
 
 # Database drivers, one extra per connection family. XMLFile, JSONLDFile and

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.2 (unreleased)
+
+- New `updaters.control_json`, the pair to `measurement_json` for commands:
+  `write_control_stream({control: value}, *, timestamp)` builds a message with one list per
+  control class (`SetPoint`, `Command`, `RaiseLowerCommand`), each control by identifier with
+  `controlType`, `unitMultiplier`/`unitSymbol`, `PowerSystemResources` and `ValueAliasSet` where
+  set, and its `value` and `timeStamp`. `read_control_stream(message)` gives `{control mRID:
+  value}` in the control's unit. A `SetPoint` value is a finite float (a `CIMUnit` is converted
+  to the control's unit); a `Command` value is an integer; a `RaiseLowerCommand`, which has no
+  `value` in CIM, carries a signed step count (positive raises). Booleans, wrong kinds, a
+  control listed twice and an empty message raise `ValueError`.
+
 ## 0.6.1 (2026-11-29)
 
 Requires `cim-profiles>=0.2.0,<0.3` (was `>=0.1.0a1,<0.2`), which ships the JSON-LD contexts
