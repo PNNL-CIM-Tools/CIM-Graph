@@ -33,8 +33,10 @@ def dataset_header(vocabularies: list[str], header: dict | None) -> dict:
       distribution (KGraphPy) and what CGMES files use.
     - @type: dcat:Dataset and rdfg:Graph, as in JSON-LD the dataset is the named graph of the objects.
     - `header`: further properties (e.g. dcat:isVersionOf, the model series IRI; dct:license;
-      extension terms and blank nodes), which replace the ones above. The units distribution
-      is the writer's: a dcat:distribution in `header` raises.
+      extension terms and blank nodes), which replace the ones above in their place; the others
+      follow in `header`'s order. The key order is fixed: it never depends on whether
+      CIMG_MODEL_NAME is set. The units distribution is the writer's: a dcat:distribution in
+      `header` raises.
     """
     header = header or {}
     if 'dcat:distribution' in header:
@@ -56,13 +58,16 @@ def dataset_header(vocabularies: list[str], header: dict | None) -> dict:
         'dct:identifier': values['full_model_uuid'],
         'dct:issued': values['created'],
         'md:Model.modelingAuthoritySet': values['authority'],
+        # Always in this slot, so a title in `header` lands here whether or not
+        # CIMG_MODEL_NAME is set: the key order never depends on the process's model scope
+        'dct:title': values['model_name'] or None,
     }
-    if values['model_name']:
-        dataset['dct:title'] = values['model_name']
     if vocabularies:
         dataset['dct:conformsTo'] = vocabularies
         dataset['dcat:distribution'] = {'@type': 'dcat:Distribution', 'dct:conformsTo': vocabularies}
     dataset.update(header)
+    if dataset['dct:title'] is None:
+        del dataset['dct:title']
     return dataset
 
 

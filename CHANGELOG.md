@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.2 (unreleased)
+
+- New `updaters.control_json`, the pair to `measurement_json` for commands:
+  `write_control_stream({control: value}, *, timestamp)` builds a message with one list per
+  control class (`SetPoint`, `Command`, `RaiseLowerCommand`), each control by identifier with
+  `controlType`, `unitMultiplier`/`unitSymbol`, `PowerSystemResources` and `ValueAliasSet` where
+  set, and its `value` and `timeStamp`. `read_control_stream(message)` gives `{control mRID:
+  value}` in the control's unit. A `SetPoint` value is a finite float (a `CIMUnit` is converted
+  to the control's unit); a `Command` value is an integer; a `RaiseLowerCommand`, which has no
+  `value` in CIM, carries a signed step count (positive raises). Booleans, wrong kinds, a
+  control listed twice and an empty message raise `ValueError`.
+- Fix: the dcat:Dataset header's key order no longer depends on the process's model scope.
+  A `dct:title` given in `header=` is written in the title's fixed slot (after
+  `md:Model.modelingAuthoritySet`), whether or not `CIMG_MODEL_NAME` is set. Before, with no
+  model name set, it went wherever the caller's dict put it, so the same `write_xml` /
+  `write_json_ld` call wrote different bytes depending on an earlier `set_model_scope`.
+  Header bytes change only for callers that set `dct:title` with no model name in scope.
+
 ## 0.6.1 (2026-11-29)
 
 Requires `cim-profiles>=0.2.0,<0.3` (was `>=0.1.0a1,<0.2`), which ships the JSON-LD contexts

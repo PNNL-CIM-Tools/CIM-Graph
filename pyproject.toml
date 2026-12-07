@@ -1,6 +1,6 @@
 [project]
 name = "cim-graph"
-version = "0.6.1"
+version = "0.6.2"
 description = "Typed in-memory graphs of IEC CIM power system models, read from and written to CIM XML, JSON-LD, SPARQL and graph databases"
 authors = [
     {name = "A. Anderson", email = "19935503+AAndersn@users.noreply.github.com"},
@@ -27,6 +27,7 @@ dependencies = [
     # CIM profiles, Identity and units; versioned separately (pins loosen at 1.0)
     "cim-profiles>=0.2.0,<0.3",
     "defusedxml>=0.7.1",
+    "mermaid-python>=0.1",
 ]
 
 # Database drivers, one extra per connection family. XMLFile, JSONLDFile and
